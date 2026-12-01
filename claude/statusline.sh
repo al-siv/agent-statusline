@@ -8,7 +8,7 @@
 #   "statusLine": { "type": "command", "command": "bash /path/to/statusline.sh" }
 #
 # Segments:
-#   dir  <branch>  ∆:C+N/<bal>  <model>•<eff>  NNNk  5h:X% 7d:Y%/X.X{d|h|m}
+#   dir  [<branch>]  ∆:C+N/<bal>  <model>•<eff>  NNNk  5h:X% 7d:Y%/X.X{d|h|m}
 #
 # 5h / 7d show the share of each rate-limit window still left (100 - used);
 # the optional /X.X{d|h|m} suffix on 7d shows the neutral countdown until reset.
@@ -33,7 +33,7 @@
 #     The four hues are kept clear of every other layer's colors.
 #
 #   INFORMATION (data, not an alarm):
-#     - branch      : cyan when not on the main branch
+#     - branch      : omitted on the main branch, cyan when not on the main branch
 #     - ∆:C+N/<bal> : C changed tracked files (yellow), N new/untracked files (green),
 #                     <bal> net tracked line diff (+B green; -B, 0, - neutral)
 #   green means "addition" (new files, positive net line balance); yellow means "modified".
@@ -57,7 +57,7 @@ CTX_CRIT_PCT="${STATUSLINE_CTX_CRIT_PCT:-80}"             # % of auto-compact wi
 RL_WARN_LEFT="${STATUSLINE_RL_WARN_LEFT:-20}"             # rate-limit % left -> orange
 RL_CRIT_LEFT="${STATUSLINE_RL_CRIT_LEFT:-5}"              # rate-limit % left -> red
 SAFE_EFFORT="${STATUSLINE_SAFE_EFFORT:-high xhigh}"       # effort levels not flagged
-MAIN_BRANCH="${STATUSLINE_MAIN_BRANCH:-main}"             # branch treated as "home"
+MAIN_BRANCH="${STATUSLINE_MAIN_BRANCH:-main}"             # home branch (omitted from display)
 
 # ---- ANSI palette (256-color) ----------------------------------------------
 ORANGE=$'\033[38;5;208m'       # traffic light: warn
@@ -107,10 +107,11 @@ col_n() {  # $1=number  $2=color
 
 # ---- git: branch + uncommitted counters ------------------------------------
 if [ -n "$branch" ]; then
-  if [ "$branch" = "$MAIN_BRANCH" ]; then out="$out  $branch"
-  else out="$out  ${CYAN}${branch}${RESET}"; fi
+  if [ "$branch" != "$MAIN_BRANCH" ]; then
+    out="$out  ${CYAN}${branch}${RESET}"
+  fi
 
-  # ∆:C+N/<bal>  (always shown; C changed = yellow, N new = green, <bal> net tracked line diff)
+  # ∆:C+N/<bal>  (always shown when branch is non-empty; C changed = yellow, N new = green, <bal> net tracked line diff)
   porc=$(git -C "$cwd" --no-optional-locks status --porcelain 2>/dev/null)
   if [ -n "$porc" ]; then
     n=$(grep -c '^??' <<<"$porc")     # new (untracked)

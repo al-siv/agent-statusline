@@ -68,7 +68,7 @@ the safe set.
 | Segment | Shows | Coloring |
 | --- | --- | --- |
 | `dir` | current directory basename | default |
-| `branch` | current git branch | cyan when not `STATUSLINE_MAIN_BRANCH` (`main`) |
+| `branch` | current git branch | omitted on `STATUSLINE_MAIN_BRANCH` (`main`), cyan off `main` |
 | `∆:C+N/<bal>` | uncommitted files (`C` changed tracked, `N` new untracked) and net tracked line diff (`<bal>`) | `C` yellow when > 0, `N` green when > 0; `<bal>` is `-` when no tracked text lines changed, `0` on zero net diff of non-zero edits, `+B` green, `-B` default |
 | `model` | active model (`display_name` with ` context)` shortened to `)`) | Opus purple, Sonnet pink, Fable turquoise, Haiku sky blue; other models default |
 | `•eff` | reasoning effort glued to the model (`L`, `M`, `H`, `XH`, `X`) | bold magenta when not in `STATUSLINE_SAFE_EFFORT` |
@@ -85,7 +85,7 @@ the safe set.
 | `STATUSLINE_RL_WARN_LEFT` | `20` | `20` | rate-limit % left below which `5h`/`7d` turns orange |
 | `STATUSLINE_RL_CRIT_LEFT` | `5` | `5` | rate-limit % left below which `5h`/`7d` turns red |
 | `STATUSLINE_SAFE_EFFORT` | `high xhigh` | `medium high xhigh` | space-separated effort levels (full names) not flagged in bold magenta |
-| `STATUSLINE_MAIN_BRANCH` | `main` | `main` | home branch name shown without cyan highlight |
+| `STATUSLINE_MAIN_BRANCH` | `main` | `main` | home branch name omitted from the status line |
 | `NO_COLOR` | unset | unset | set to any non-empty value to disable all ANSI colors |
 
 ---

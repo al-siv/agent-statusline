@@ -4,7 +4,7 @@ title: claude — Contract Journal
 kind: journal
 contract: claude.md
 created: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-02
 ---
 
 # claude — Journal
@@ -55,8 +55,27 @@ touched: Map, Purpose, Invariants (INV-3, INV-4, INV-6), Specification, Acceptan
 - **GATE-2:** pass (`./sync.sh push claude` → `pushed: claude -> /Users/alsiv/.claude/statusline.sh`, `./sync.sh status` → `in sync: qoder claude codex agy`, `.hooks/pre-push </dev/null` — exit 0).
 - **GATE-3:** pass (Stage A `f7bdd717-07b0-4ee8-9e43-afcffa768ce4` и Stage B `d3a00895-de5d-4c5f-9b6e-234c85a09b83` закрыты с нулём остаточных объективных дефектов).
 
+### EP-3 (status: implemented) — скрытие сегмента домашней ветки MAIN_BRANCH (main) в статус-лайне
+touched: Map, Purpose, Specification, Acceptance gates (GATE-1), Risks (RISK-4), Q&A (QA-4)
+
+Убрать вывод сегмента git-ветки, когда текущая ветка совпадает с `MAIN_BRANCH` (`STATUSLINE_MAIN_BRANCH`, по умолчанию `main`), чтобы экономить горизонтальное пространство и показывать ветку только как сигнал отклонения от основной ветки (согласованно с `agy`):
+
+1. **Поведение git-блока (`[ -n "$branch" ]`):**
+   - При `[ "$branch" != "$MAIN_BRANCH" ]` дописывать к `out` сегмент `  ${CYAN}${branch}${RESET}` (`38;5;45`), включая рабочие ветки, `master` (при дефолтном `MAIN_BRANCH=main`) и detached `HEAD`.
+   - При `[ "$branch" = "$MAIN_BRANCH" ]` сегмент ветки не выводится (вместо прежнего нейтрального `$branch`).
+   - Счётчик незакоммиченных изменений `∆:C+N/<bal>` продолжает выводиться всегда при `[ -n "$branch" ]` (в том числе на `MAIN_BRANCH` и при чистом дереве), сохраняя различимость между git-репозиторием на `main` и каталогом вне git.
+2. **Уточнение `RISK-4`:** на полностью пустом stdin (`""`) внутри git-репозитория с коммитами `git -C ""` выводит `∆:C+N/<bal>`, а ветку — только если она отлична от `MAIN_BRANCH`.
+3. **Документация и индекс:** обновить секцию 2 `README.md` (`Claude Code (claude)` — `Segments`, `Environment Variables`) и строку `IDX-2` в `contracts/AGENTS.md` (превью `docs/claude-example.svg` уже показывает ветку `feature/login` и правки не требует).
+- **Audit Stage A (`RULE-homogenization` + `RULE-audit-pass`, `847489c8-3af5-4d01-ae9f-bd689815438c`):** независимый аудит черновика `contracts/claude.md` выявил 1 объективную находку `Medium` (класс `(c)`): в `RISK-4` утверждалось, что на unborn `HEAD` при пустом stdin строка пуста (`\n`), тогда как `git rev-parse --abbrev-ref HEAD 2>/dev/null` без `--verify` выводит в stdout буквальный `HEAD` до выхода `128`, давая `  ${CYAN}HEAD${RESET}  ∆:C+N/-` (пустой `\n` возникает только вне git-репозитория). Находка устранена в `RISK-4` (`contracts/claude.md`) без расширения кодового скоупа `EP-3`; повторная точечная верификация тем же аудитором подтвердила закрытие находки (`0` остаточных дефектов Low+).
+- **Audit Stage B (`RULE-audit-pass`, `1722ae48-8ab4-4113-a0aa-c72c954b99c8`):** независимый аудит кода и документации подтвердил 100% соответствие `claude/statusline.sh`, `README.md` (§2), `docs/claude-example.svg` и `contracts/AGENTS.md` (`IDX-2`) контракту `contracts/claude.md` (`0` объективных дефектов; `bash -n claude/statusline.sh` и `shellcheck -s bash claude/statusline.sh` — exit 0; проверка 34 относительных ссылок/изображений и 13 якорей через CommonMark AST — pass; полные end-to-end прогоны с временными git-репозиториями и pre-push хук выполнены в основном контуре вне RO-песочницы).
+- **GATE-1:** pass (построчная сверка `claude/statusline.sh` против `contracts/claude.md`; `bash -n claude/statusline.sh` и `shellcheck -s bash claude/statusline.sh` — exit 0; прогон 11 end-to-end сценариев во временном git-репозитории и вне git: unborn `HEAD` на пустом stdin `""` → `  \033[38;5;45mHEAD\033[0m  ∆:0+0/-` (подтверждение `RISK-4`); ветка `main` → сегмент ветки скрыт, `∆:0+0/-` следует сразу за `dir`; пустой stdin `""` на `main` → `  ∆:0+0/-`; `STATUSLINE_MAIN_BRANCH=master` на ветке `main` → `main` в `38;5;45m`, на ветке `master` → скрыта; ветка `feat/x` в `38;5;45m` и с `NO_COLOR=1`; detached `HEAD` → `HEAD` в `38;5;45m`; каталог вне git → ни ветки, ни `∆`; не-git `""` → `""` и `"{}"` → `"."` — 11/11 pass, exit 0, пустой stderr).
+- **GATE-2:** pass (`./sync.sh push claude` → `pushed: claude -> /Users/alsiv/.claude/statusline.sh`, `./sync.sh status` → `in sync: qoder claude codex agy`, `bash -n claude/statusline.sh` — exit 0, `.hooks/pre-push </dev/null` — exit 0 с пустым stderr).
+- **GATE-3:** pass (Stage A `847489c8-3af5-4d01-ae9f-bd689815438c` и Stage B `1722ae48-8ab4-4113-a0aa-c72c954b99c8` закрыты с нулём остаточных объективных дефектов).
+
 ## Chronicle {#chronicle}
 
 CHANGE-2026-11-15-a — EP-1 (implemented): импорт `claude/statusline.sh` и `docs/claude-example.svg` из `~/dev/claude-code-status-line` (`e93beda`) в `~/dev/agent-statusline`, создание backfill-контракта `contracts/claude.md` и журнала `contracts/claude-journal.md`, добавление `IDX-2` в `contracts/AGENTS.md`, подключение `~/.claude/statusline.sh` и `.statusLine` в `~/.claude/settings.json` через `./sync.sh` (research: [../analysis/2026-11-15-multi-harness-statusline-research.md](../analysis/2026-11-15-multi-harness-statusline-research.md)). Все находки независимого аудита (`aeae0ef6` и `1d4ad14f`) устранены и верифицированы.
 
 CHANGE-2026-11-22-a — EP-2 (implemented): в `claude/statusline.sh` и контракте `contracts/claude.md` git-счётчики объединены в `∆:C+N/<bal>` (`-`/`0`/`+B` зелёным/`-B` нейтральным без `RED`), добавлен суффикс обратного отсчёта 7-дневного лимита `7d:Y%/X.X{d|h|m}` (`7d:-/X.X{d|h|m}` при отсутствии `%`) из `.rate_limits.seven_day.resets_at` с защитой типов и переполнения, обновлены `docs/claude-example.svg`, `README.md` (§2) и `contracts/AGENTS.md` (`IDX-2`).
+
+CHANGE-2026-12-02-a — EP-3 (implemented): в `claude/statusline.sh` и контракте `contracts/claude.md` скрыт вывод сегмента ветки при совпадении с `MAIN_BRANCH` (`STATUSLINE_MAIN_BRANCH`, по умолчанию `main`) при сохранении `∆:C+N/<bal>` для `[ -n "$branch" ]` и выделения не-`main` веток (`CYAN`, `38;5;45`), уточнён `RISK-4` для `unborn HEAD` и `MAIN_BRANCH`, обновлены `README.md` (§2) и `contracts/AGENTS.md` (`IDX-2`).
