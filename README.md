@@ -127,7 +127,7 @@ Unlike `qoder` and `claude`, `~/.gemini/antigravity-cli/settings.json` is protec
 | **Secondary Quota** | muted steel blue (`38;5;110`) | 3p/Anthropic weekly share left when `< 100%` (overridden by orange/red below thresholds) | `+3p` in `7d:G+3p%/X.X{d|h|m}` |
 | **Agent State** | gray (`245`), sky blue (`75`), bold cyan (`81`), bold gold (`214`), bold magenta (`201`), bold red (`196`) | `===` (`idle`) vs `...` (`initializing`/`authenticating`) vs `>>>` (`thinking`/`working`) vs `***` (`tool_use`/`merging`) vs `???` (`reviewing`) vs `!!!` (`error`); unknown states render raw in bold cyan | `<agent_state>` |
 | **Effort** | bold coral-red (`203`), bold gold (`214`), bold lime (`118`), bold magenta (`201`) | `L` / `M` / `H` / `XH` (`max` → `X`) | `•eff` |
-| **Identity** | purple (`135`), pink (`211`), turquoise (`43`), sky blue (`75`) | Opus/Carbon/Orchestrator, Sonnet/Hydrogen, Fable/Argon, Haiku/Flash | `<model>` |
+| **Identity** | purple (`135`), pink (`211`), turquoise (`43`), sky blue (`75`), warm gold (`222`) | Opus/Carbon/Orchestrator, Sonnet/Hydrogen, Fable/Argon, Haiku/Flash, Neon | `<model>` |
 | **Information** | gray (`245`) on `main`, bold bright cyan (`1;38;5;51`) off `main`, yellow (`220`), green (`40`) | branch highlight, `∆` changed/new/positive line balance (`0`/`-` neutral) | `branch`, `∆:C+N/<bal>` |
 | **Access Mode** | gray (`245`), sky blue (`75`), bold gold (`214`), bold lime (`118`), purple (`135`), bold coral-red (`203`) | `ask`/`strict` → `plan` → `accept-edits` → `auto` → `best-of-n` → `yolo` | `<mode>` |
 

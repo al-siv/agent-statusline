@@ -29,7 +29,8 @@
 #
 #   IDENTITY (which model is running, a categorical label; regular weight):
 #     - model : one hue per family -- Opus/Carbon/Orchestrator purple,
-#               Sonnet/Hydrogen pink, Fable/Argon turquoise, Haiku/Flash sky blue.
+#               Sonnet/Hydrogen pink, Fable/Argon turquoise, Haiku/Flash sky blue,
+#               Neon warm light gold.
 #
 #   INFORMATION (git state):
 #     - branch      : muted gray (38;5;245) on MAIN_BRANCH, bold bright cyan (1;38;5;51) off main
@@ -75,6 +76,7 @@ OPUS=$'\033[38;5;135m'         # identity: Opus / Carbon     (purple)
 SONNET=$'\033[38;5;211m'       # identity: Sonnet / Hydrogen (pink)
 FABLE=$'\033[38;5;43m'         # identity: Fable / Argon     (turquoise)
 HAIKU=$'\033[38;5;75m'         # identity: Haiku / Flash     (sky blue)
+NEON=$'\033[38;5;222m'         # identity: Neon              (warm light gold)
 
 MODE_PLAN=$'\033[38;5;75m'     # access mode: plan (sky blue)
 MODE_EDIT=$'\033[1;38;5;214m'  # access mode: accept-edits (bold amber-gold)
@@ -87,7 +89,7 @@ if [ -n "${NO_COLOR:-}" ]; then
   GRAY=""; ORANGE=""; RED=""; GREEN=""; YELLOW=""; BRANCH_HI=""; RL_3P=""
   STATE_INIT=""; STATE_WORK=""; STATE_TOOL=""; STATE_REV=""; STATE_ERR=""
   EFF_LOW=""; EFF_MED=""; EFF_HIGH=""; EFF_XHIGH=""
-  OPUS=""; SONNET=""; FABLE=""; HAIKU=""
+  OPUS=""; SONNET=""; FABLE=""; HAIKU=""; NEON=""
   MODE_PLAN=""; MODE_EDIT=""; MODE_AUTO=""; MODE_BEST=""; MODE_YOLO=""
   RESET=""
 fi
@@ -288,6 +290,7 @@ if [ -n "$model" ]; then
       *sonnet*|*hydrogen*) mcol="$SONNET";;
       *fable*|*argon*)     mcol="$FABLE";;
       *haiku*|*flash*)     mcol="$HAIKU";;
+      *neon*)              mcol="$NEON";;
       *opus*|*carbon*|*orchestrator*|*orchistrator*) mcol="$OPUS";;
     esac
     [ -n "$mcol" ] && break
