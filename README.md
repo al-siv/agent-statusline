@@ -123,7 +123,8 @@ Unlike `qoder` and `claude`, `~/.gemini/antigravity-cli/settings.json` is protec
 
 | Layer | Color | Meaning | Appears on |
 | --- | --- | --- | --- |
-| **Traffic Light** | orange (`38;5;208`) / red (`38;5;196`) | approaching / at quota ceiling; also red on negative line balance (`-B`) | `5h`, `7d` (reset suffix `/X.X{d|h|m}` stays neutral), `-B` in `∆:C+N/<bal>` |
+| **Traffic Light** | orange (`38;5;208`) / red (`38;5;196`) | approaching / at quota ceiling; also red on negative line balance (`-B`) | `5h`, `7d` (reset suffix `/X.X{d|h|m}` stays neutral; `+` and `%` stay neutral in dual `7d`), `-B` in `∆:C+N/<bal>` |
+| **Secondary Quota** | muted steel blue (`38;5;110`) | 3p/Anthropic weekly share left when `< 100%` (overridden by orange/red below thresholds) | `+3p` in `7d:G+3p%/X.X{d|h|m}` |
 | **Agent State** | gray (`245`), sky blue (`75`), bold cyan (`81`), bold gold (`214`), bold magenta (`201`), bold red (`196`) | `===` (`idle`) vs `...` (`initializing`/`authenticating`) vs `>>>` (`thinking`/`working`) vs `***` (`tool_use`/`merging`) vs `???` (`reviewing`) vs `!!!` (`error`); unknown states render raw in bold cyan | `<agent_state>` |
 | **Effort** | bold coral-red (`203`), bold gold (`214`), bold lime (`118`), bold magenta (`201`) | `L` / `M` / `H` / `XH` (`max` → `X`) | `•eff` |
 | **Identity** | purple (`135`), pink (`211`), turquoise (`43`), sky blue (`75`) | Opus/Carbon/Orchestrator, Sonnet/Hydrogen, Fable/Argon, Haiku/Flash | `<model>` |
@@ -139,7 +140,7 @@ Unlike `qoder` and `claude`, `~/.gemini/antigravity-cli/settings.json` is protec
 | `<branch>` | git branch (or `.vcs.branch`) | Muted gray on `STATUSLINE_MAIN_BRANCH` (`main`), bold bright cyan off `main`. |
 | `∆:C+N/<bal>` | changed tracked (`C`), new untracked (`N`), net tracked line diff (`<bal>`) | `C` yellow when > 0, `N` green when > 0; `<bal>` is `-` when no tracked text lines changed, `0` on zero net diff of non-zero edits, `+B` green, `-B` red. |
 | `<model>•<eff>` | shortened model name + effort | Strips `Gemini` anywhere and `Pro` before `Orchestrator`, shortens `Orchestrator (X)` to `Orch. X`, appends `•eff` (also parsed from display name/id suffixes). |
-| `5h:X% 7d:Y%/X.X{d|h|m}` | remaining quota share (`100 - used`) + 7d reset countdown | Reads `.rate_limits` or falls back to active-family `.quota` buckets (`gemini-5h`/`gemini-weekly` vs `3p-5h`/`3p-weekly`). Neutral `/X.X{d|h|m}` suffix auto-scales to `d` (`>= 24h`), `h` (`>= 1h`), or `m` (`< 1h`), showing `7d:-/X.X{u}` if `%` is absent and omitting the suffix if reset time is absent. Context token usage is intentionally omitted. |
+| `5h:X% 7d:Y[+Z]%/X.X{d|h|m}` | remaining quota share (`100 - used`) + 7d reset countdown | Reads `.rate_limits` or falls back to active-family `.quota` buckets (`gemini-5h`/`gemini-weekly` vs `3p-5h`/`3p-weekly`). When `.quota` provides both `gemini` and `3p`/Anthropic weekly buckets and the rounded `3p` share left is `< 100%`, `7d` renders in fixed `Gemini+3p` order (`7d:G+3p%/X.X{d|h|m}`) with `3p` in muted steel blue (`38;5;110`, overridden by orange/red below thresholds) and neutral `+` and `%`. Neutral `/X.X{d|h|m}` suffix auto-scales to `d` (`>= 24h`), `h` (`>= 1h`), or `m` (`< 1h`), showing `7d:-/X.X{u}` if `%` is absent and omitting the suffix if reset time is absent. Context token usage is intentionally omitted. |
 | `<mode>` | `.cycle_mode` (defaults to `ask`) | Color-graded rightmost permission/cycle mode (`ask`/`strict`, `plan`, `accept-edits`, `auto`, `best-of-n`, `yolo`). |
 
 ### Environment Variables

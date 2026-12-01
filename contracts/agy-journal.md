@@ -4,7 +4,7 @@ title: agy — Contract Journal
 kind: journal
 contract: agy.md
 created: 2026-11-15
-updated: 2026-11-22
+updated: 2026-12-01
 ---
 
 # agy — Journal
@@ -83,8 +83,40 @@ touched: Map, Purpose, Invariants (INV-3, INV-7), Specification, Acceptance gate
 - **GATE-2:** pass (`./sync.sh push agy` → `pushed: agy -> /Users/alsiv/.gemini/antigravity-cli/statusline.sh`, `./sync.sh status` → `in sync: qoder claude codex agy`, `.hooks/pre-push </dev/null` — exit 0, пустой stderr; не-git `""` / `"{}"` в `/tmp` — код 0, вывод `"."`, пустой stderr).
 - **GATE-3:** pass (Stage A `dde307da-19b4-4838-9918-992a637222e7` и Stage B `31018124-a00b-4db9-adc3-bc873f7fe62d` закрыты с нулём остаточных объективных дефектов).
 
+### EP-4 (status: implemented) — отображение недельной квоты 3p (Anthropic) в сегменте 7d как 7d:G+3p%/X.X{d|h|m}
+touched: Map, Purpose, Invariants (INV-3, INV-4, INV-7), Specification, Acceptance gates (GATE-1), Risks (RISK-2), Q&A (QA-6)
+
+Добавить в недельный сегмент квот статус-лайна Antigravity CLI отображение остатка недельной квоты семейства `3p` (модели Anthropic / Claude / сторонние) в паре с недельной квотой `gemini` как `7d:<p_gem>+<p_3p>%/X.X{d|h|m}` (например, `7d:97+87%/6.9d`), когда квота `3p` начала расходоваться (округлённый остаток `< 100%`):
+
+1. **Палитра и `NO_COLOR`:**
+   - Добавить спокойный приглушённый серо-голубой цвет `RL_3P=$'\033[38;5;110m'` (обычное начертание, без жирности и яркого жёлтого/оранжевого сближения с `ORANGE` `38;5;208` по `INV-3`) и обнулять `RL_3P=""` при непустом `NO_COLOR` (итого 25 цветовых переменных + `RESET` = 26 переменных).
+2. **Извлечение квот (`quota_parsed` → 5 строк: `five`, `week`, `week_reset`, `gem_week`, `tp_week`):**
+   - Расширить `model_family` и `bucket_family` в `jq`: добавить `neon` в ветку `"gemini"` и `anthropic` в ветку `"3p"`.
+   - Вычислить флаг `((.rate_limits?.seven_day?.used_percentage? // null) | type == "number" and isfinite and (isnan | not)) as $has_rl_week` для исключения смешивания схем `.rate_limits` и `.quota`.
+   - Если `$has_rl_week` истинен, `$week` берётся из `.rate_limits.seven_day.used_percentage`, а `$gem_week` и `$tp_week` остаются пустыми `""`.
+   - Если `$has_rl_week` ложен, дополнительно из `$all` извлекаются:
+     - `$gem_week`: первый бакет с `(.key | bucket_family) == "gemini" and bucket_win(.key; .value) == "7d"`, преобразованный через `used_pct(.value)` (или `""`);
+     - `$tp_week`: первый бакет с `(.key | bucket_family) == "3p" and bucket_win(.key; .value) == "7d"`, преобразованный через `used_pct(.value)` (или `""`).
+   - Вывод `jq`: `"\($five)\n\($week)\n\($week_reset)\n\($gem_week)\n\($tp_week)"`; чтение в `bash` через 5-строчный `IFS= read -r` heredoc (все 5 переменных предварительно инициализированы в `""`).
+3. **Расчёт и рендер парного `7d`:**
+   - Выделить helper `rl_left_pct(used_pct)`, который возвращает `1` при пустом аргументе, валидирует число через `LC_ALL=C awk`, вычисляет округлённый остаток `p = 100 - sprintf("%.0f", u)` (зажим `<= 0` → `0`, защита от переполнения) и печатает целое `0..100+` (или завершается ненулевым кодом на некорректном входе).
+   - Перевести `rl_seg(label, used_pct)` на `local p col=""` (отдельное объявление для Bash 3.2) и `p=$(rl_left_pct "$2") || return 0`.
+   - При сборке сегмента `7d`: вычислить `p_gem` из `gem_week` и `p_3p` из `tp_week` через `rl_left_pct` (при непустой строке и валидном расчёте). Если оба `p_gem` и `p_3p` непусты и `[ "$p_3p" -lt 100 ]`:
+     - вывести фиксированный порядок `7d:<p_gem>+<p_3p>%` (независимо от активной модели, чтобы позиция не меняла смысл):
+       - `g_part`: `7d:${p_gem}` в цвете светофора (`RED` при `< RL_CRIT_LEFT`, `ORANGE` при `< RL_WARN_LEFT`, иначе без цвета);
+       - `t_part`: `${p_3p}` в цвете светофора (`RED` при `< RL_CRIT_LEFT`, `ORANGE` при `< RL_WARN_LEFT`, иначе `RL_3P`);
+       - разделитель `+`, знак `%` и суффикс сброса `/${rt}` остаются нейтральными (`RESET` закрывается до `+` и до `%`).
+   - Иначе (нет одного из бакетов, `p_3p >= 100`, невалидное значение или используется схема `.rate_limits`): падать обратно на одиночный `seg=$(rl_seg 7d "$week")` (с последующим `/${rt}` или `7d:-/${rt}`, как прежде). `5h:X%` остаётся одиночным для активного семейства.
+4. **Документация и индекс:** обновить секцию 4 `README.md` (`Antigravity CLI (agy)`) и строку `IDX-4` в `contracts/AGENTS.md`.
+- **Audit Stage A (`RULE-homogenization` + `RULE-audit-pass`, `a87bc70a-c250-4ec0-9437-2f5dd1417249`):** независимый аудит черновика `contracts/agy.md` (двунаправленная сверка + нормативный аудит + прогоны `jq-1.7.1-apple` / `awk` / `sed -E`) выявил 2 объективные находки (1 Medium, 1 Low) и 1 открытый вопрос: (1, Medium, `(a)`/`(c)`) формулировки `INV-3` и `GATE-1` ошибочно требовали нейтральности `+` и `%` и для одиночного режима `7d:Y%/X.X{d|h|m}`, противореча `Specification` (`rl_seg` оборачивает `${col}${label}:${p}%${RESET}`); (2, Low, `(c)`) `GATE-1` не указывал активное семейство `gemini` для проверки `7d:-/6.9d` при `gemini-weekly` без `remaining_fraction`; открытый вопрос: оставление `4 Neon` без цвета семейства в сегменте 3 (принято вне скоупа `EP-4`). Обе объективные находки устранены в `contracts/agy.md` (`INV-3`, `GATE-1`); повторная точечная верификация тем же аудитором подтвердила закрытие обеих находок (`0` остаточных объективных дефектов Low+).
+- **Audit Stage B (`RULE-audit-pass`, `75036239-0ef7-4a86-8d07-09095d5af892`):** независимый аудит кода и документации подтвердил 100% соответствие `agy/statusline.sh`, `README.md` (§4) и `contracts/AGENTS.md` (`IDX-4`) контракту `contracts/agy.md` (`0` объективных дефектов, `bash -n agy/statusline.sh` и `/opt/homebrew/bin/shellcheck -s bash agy/statusline.sh` — exit 0, статические проверки гейтов 2/2b/2c/3 и изолированные покомпонентные прогоны `sed -E` 7/7, `rl_left_pct` 16/16, `fmt_reset` 16/16, `quota_parsed` 9/9, `jq`+`basename` 5/5, Bash 3.2 `eff` 4/4, палитра+парный `7d` в `LC_ALL=fr_FR.UTF-8` 10/10, `agent_state`+`mode` 17/17 — pass; полные end-to-end прогоны и хук оставлены на запись в основном контуре).
+- **GATE-1:** pass (построчная сверка `agy/statusline.sh` против `contracts/agy.md`; `bash -n agy/statusline.sh` и `/opt/homebrew/bin/shellcheck -s bash agy/statusline.sh` — exit 0; прогон 36 end-to-end сценариев в записываемой песочнице: парный `7d:97+\033[38;5;110m87\033[0m%/6.9d`, `p_3p == 100` (`1.00` и `0.996` → `7d:97%/6.9d`), `p_3p == 99` (`0.994` → `7d:97+\033[38;5;110m99\033[0m%/6.9d`), warn/crit на `p_3p`/`p_gem`/обоих, `NO_COLOR=1` на парном `7d`, фиксированный порядок `G+3p` для `Gemini 4 Neon (High)` и `Claude Opus 4`, `anthropic-weekly`, отсутствие одного из бакетов `gemini`/`3p`, изоляция `.rate_limits` от `.quota`, `"NaN"` в `3p-weekly`, `gemini-weekly` без `remaining_fraction` при активной `gemini` (`7d:-/6.9d`), локаль `LC_ALL=fr_FR.UTF-8`, не-git `""`/`"{}"`/не-строковые поля и `cwd="-v"`, 8 масок `agent_state` включая `a*b`/`???x` с `NO_COLOR=1` в каталоге с `foo`/`bar`/`axb`/`foox`, 4 состояния `∆:C+N/<bal>` `-`/`+1`/`-1`/`0` — 36/36 pass, exit 0, пустой stderr).
+- **GATE-2:** pass (`./sync.sh push agy` → `pushed: agy -> /Users/alsiv/.gemini/antigravity-cli/statusline.sh`, `./sync.sh status` → `in sync: qoder claude codex agy`, `bash -n agy/statusline.sh` — exit 0, `.hooks/pre-push </dev/null` — exit 0 с пустым stderr, не-git `""` и `"{}"` в `/tmp` — код 0, вывод `"."`, пустой stderr).
+- **GATE-3:** pass (Stage A `a87bc70a-c250-4ec0-9437-2f5dd1417249` и Stage B `75036239-0ef7-4a86-8d07-09095d5af892` закрыты с нулём остаточных объективных дефектов; `./harness-check.sh check` — exit 0, `.hooks/pre-push </dev/null` — exit 0).
+
 ## Chronicle {#chronicle}
 
 - CHANGE-2026-11-15-a — EP-1 (implemented): компонент `agy` (`agy/statusline.sh`) взят под управление контракта `contracts/agy.md` и интегрирован в `sync.sh` (скрипт-онли, без доступа к `~/.gemini/antigravity-cli/settings.json`), `.hooks/pre-push` (`OBJECTS`) и `contracts/AGENTS.md` (`IDX-4`); доработаны сегменты статус-лайна, адаптирована дельта родительского харнесса `b6cc755..cd9a0f8` и обновлён `.harness-pin`.
 - CHANGE-2026-11-22-a — EP-2 (implemented): в `agy/statusline.sh` и контракте `contracts/agy.md` git-счётчики объединены в `∆:C+N/<bal>` (`-`/`0`/`+B` зелёным/`-B` красным), добавлен суффикс обратного отсчёта 7-дневной квоты `7d:Y%/X.X{d|h|m}` (`7d:-/X.X{d|h|m}` при отсутствии `%`) из `.rate_limits`/`reset_in_seconds`/`reset_time` с усиленной защитой типов и конечности, обновлены `README.md` (§4) и `contracts/AGENTS.md` (`IDX-4`).
 - CHANGE-2026-11-22-b — EP-3 (implemented): в `agy/statusline.sh` и контракте `contracts/agy.md` словесные метки известных состояний `agent_state` слева заменены на 6 фиксированных 3-символьных ASCII-знаков (`===`, `...`, `>>>`, `***`, `???`, `!!!`) 1:1 с цветовыми слоями при сохранении исходного `$state` в `STATE_WORK` для неизвестных состояний, уточнена строка комментария `XH / X` для `max`, обновлены `README.md` (§4) и `contracts/AGENTS.md` (`IDX-4`).
+- CHANGE-2026-12-01-a — EP-4 (implemented): в `agy/statusline.sh` и контракте `contracts/agy.md` добавлен парный вывод недельной квоты `7d:G+3p%/X.X{d|h|m}` при округлённом остатке `3p`/Anthropic `< 100%` в цвете `RL_3P` (`38;5;110`, с перекрытием `ORANGE`/`RED` и нейтральными `+`/`%`/`/${rt}`), распознавание `neon`/`anthropic` в `jq`, защита от смешивания `.rate_limits` и `.quota`, помощник `rl_left_pct`, обновлены `README.md` (§4) и `contracts/AGENTS.md` (`IDX-4`).

@@ -3,13 +3,14 @@
 # Semantic, color-coded status line for Antigravity CLI (matching claude-code-status-line).
 #
 # Segments:
-#   <agent_state>  dir  <branch>  ∆:C+N/<bal>  <model>•<eff>  5h:X% 7d:Y%/X.X{d|h|m}  <mode>
+#   <agent_state>  dir  <branch>  ∆:C+N/<bal>  <model>•<eff>  5h:X% 7d:Y[+Z]%/X.X{d|h|m}  <mode>
 #
 # Color layers:
 #
 #   TRAFFIC LIGHT (approaching a hard ceiling, a quantitative gradient):
-#     - quota left 5h / 7d  : orange < RL_WARN_LEFT% left, red < RL_CRIT_LEFT% left
-#                             (7d reset suffix /X.X{d|h|m} stays neutral)
+#     - quota left 5h / 7d  : orange < RL_WARN_LEFT% left, red < RL_CRIT_LEFT% left;
+#                             secondary 3p/Anthropic 7d share in muted steel blue (38;5;110)
+#                             when < 100% (7d reset suffix /X.X{d|h|m}, +, and % in dual 7d stay neutral)
 #
 #   AGENT STATE GRADATION (leftmost segment):
 #     - idle                         : ===  muted gray (38;5;245)
@@ -57,6 +58,7 @@ RED=$'\033[38;5;196m'          # traffic light: critical / negative line balance
 GREEN=$'\033[38;5;40m'         # information: addition (new files, positive line balance)
 YELLOW=$'\033[38;5;220m'       # information: modified tracked files
 BRANCH_HI=$'\033[1;38;5;51m'   # information: off-main branch (bold bright cyan)
+RL_3P=$'\033[38;5;110m'        # quota: secondary 3p/Anthropic 7d share (< 100%, muted steel blue)
 
 STATE_INIT=$'\033[38;5;75m'    # agent_state: initializing / authenticating (sky blue)
 STATE_WORK=$'\033[1;38;5;81m'  # agent_state: thinking / working (bold bright cyan)
@@ -82,7 +84,7 @@ MODE_YOLO=$'\033[1;38;5;203m'  # access mode: unrestricted / always-proceed (bol
 
 RESET=$'\033[0m'
 if [ -n "${NO_COLOR:-}" ]; then
-  GRAY=""; ORANGE=""; RED=""; GREEN=""; YELLOW=""; BRANCH_HI=""
+  GRAY=""; ORANGE=""; RED=""; GREEN=""; YELLOW=""; BRANCH_HI=""; RL_3P=""
   STATE_INIT=""; STATE_WORK=""; STATE_TOOL=""; STATE_REV=""; STATE_ERR=""
   EFF_LOW=""; EFF_MED=""; EFF_HIGH=""; EFF_XHIGH=""
   OPUS=""; SONNET=""; FABLE=""; HAIKU=""
@@ -123,19 +125,19 @@ model=$(sed -E '
   s/Orch[ei]strator$/Orch./I
 ' <<<"$raw_model")
 
-# Extract 5h/7d rate-limit used percentages and 7d reset seconds from .rate_limits or Antigravity's .quota buckets.
+# Extract 5h/7d rate-limit used percentages, 7d reset seconds, and split gemini/3p 7d shares from .rate_limits or Antigravity's .quota buckets.
 # In Antigravity, Gemini models share "gemini-5h" + "gemini-weekly", and Claude/GPT share "3p-5h" + "3p-weekly".
 quota_parsed=$(jq -r --arg mid "$model_id" --arg mname "$raw_model" '
   def slugify: ascii_downcase | gsub("[^a-z0-9.]+"; "-") | sub("^-+"; "") | sub("-+$"; "");
   def model_family:
     ascii_downcase
-    | if test("gemini|argon|carbon|hydrogen|flash|orch[ei]strator") then "gemini"
-      elif test("claude|opus|sonnet|haiku|fable|gpt|3p") then "3p"
+    | if test("gemini|argon|carbon|hydrogen|neon|flash|orch[ei]strator") then "gemini"
+      elif test("claude|opus|sonnet|haiku|fable|anthropic|gpt|3p") then "3p"
       else "" end;
   def bucket_family:
     ascii_downcase
-    | if test("gemini|argon|carbon|hydrogen|flash|orch[ei]strator") then "gemini"
-      elif test("^3p|claude|opus|sonnet|haiku|fable|gpt") then "3p"
+    | if test("gemini|argon|carbon|hydrogen|neon|flash|orch[ei]strator") then "gemini"
+      elif test("^3p|claude|opus|sonnet|haiku|fable|anthropic|gpt") then "3p"
       else "" end;
   def bucket_win($k; $b):
     ($k | ascii_downcase) as $kl
@@ -167,6 +169,7 @@ quota_parsed=$(jq -r --arg mid "$model_id" --arg mname "$raw_model" '
     [ $all[] | select((.key | bucket_family) == $fam or .key == $mid or .key == $mslug or .key == $nslug) ]
   else [] end) as $fam_entries |
   (if ($fam_entries | length) > 0 then $fam_entries else $all end) as $picked |
+  ((.rate_limits?.seven_day?.used_percentage? // null) | type == "number" and isfinite and (isnan | not)) as $has_rl_week |
   (
     if ((.rate_limits?.five_hour?.used_percentage? // null) | type == "number" and isfinite and (isnan | not)) then
       (.rate_limits.five_hour.used_percentage | tostring)
@@ -175,7 +178,7 @@ quota_parsed=$(jq -r --arg mid "$model_id" --arg mname "$raw_model" '
     end
   ) as $five |
   (
-    if ((.rate_limits?.seven_day?.used_percentage? // null) | type == "number" and isfinite and (isnan | not)) then
+    if $has_rl_week then
       (.rate_limits.seven_day.used_percentage | tostring)
     else
       ([ $picked[] | select(bucket_win(.key; .value) == "7d") | used_pct(.value) ][0] // "")
@@ -188,15 +191,27 @@ quota_parsed=$(jq -r --arg mid "$model_id" --arg mname "$raw_model" '
       ([ $picked[] | select(bucket_win(.key; .value) == "7d") | reset_sec(.value) | select(. != "") ][0] // "")
     end
   ) as $week_reset |
-  "\($five)\n\($week)\n\($week_reset)"
+  (
+    if $has_rl_week then ""
+    else ([ $all[] | select((.key | bucket_family) == "gemini" and bucket_win(.key; .value) == "7d") | used_pct(.value) ][0] // "")
+    end
+  ) as $gem_week |
+  (
+    if $has_rl_week then ""
+    else ([ $all[] | select((.key | bucket_family) == "3p" and bucket_win(.key; .value) == "7d") | used_pct(.value) ][0] // "")
+    end
+  ) as $tp_week |
+  "\($five)\n\($week)\n\($week_reset)\n\($gem_week)\n\($tp_week)"
 ' <<<"$input" 2>/dev/null)
 
-five=""; week=""; week_reset=""
+five=""; week=""; week_reset=""; gem_week=""; tp_week=""
 if [ -n "$quota_parsed" ]; then
   {
     IFS= read -r five
     IFS= read -r week
     IFS= read -r week_reset
+    IFS= read -r gem_week
+    IFS= read -r tp_week
   } <<EOF
 $quota_parsed
 EOF
@@ -303,17 +318,20 @@ if [ -n "$eff" ]; then
 fi
 
 # ---- TRAFFIC LIGHT: rate limits / quota (5h and 7d), as the share left -----
-rl_seg() {  # $1=label  $2=used percent
-  [ -z "$2" ] && return
-  local p col=""
-  p=$(LC_ALL=C awk -v u="$2" 'BEGIN {
+rl_left_pct() {  # $1=used percent -> integer % left
+  [ -z "$1" ] && return 1
+  LC_ALL=C awk -v u="$1" 'BEGIN {
     if (u !~ /^[+-]?([0-9]+([.][0-9]+)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/) exit 1
     p = 100 - sprintf("%.0f", u)
     if (p <= 0) p = 0
     s = sprintf("%.0f", p)
     if (s !~ /^[0-9]+$/ || length(s) > 18) exit 1
     print s
-  }') || return 0
+  }'
+}
+rl_seg() {  # $1=label  $2=used percent
+  local p col=""
+  p=$(rl_left_pct "$2") || return 0
   if   [ "$p" -lt "$RL_CRIT_LEFT" ]; then col="$RED"
   elif [ "$p" -lt "$RL_WARN_LEFT" ]; then col="$ORANGE"
   fi
@@ -345,7 +363,27 @@ fmt_reset() {  # $1=remaining seconds -> X.X{d|h|m}
 }
 rl=""
 seg=$(rl_seg 5h "$five"); [ -n "$seg" ] && rl="$seg"
-seg=$(rl_seg 7d "$week")
+p_gem=""; p_3p=""
+[ -n "$gem_week" ] && { p_gem=$(rl_left_pct "$gem_week") || p_gem=""; }
+[ -n "$tp_week" ] && { p_3p=$(rl_left_pct "$tp_week") || p_3p=""; }
+seg=""
+if [ -n "$p_gem" ] && [ -n "$p_3p" ] && [ "$p_3p" -lt 100 ]; then
+  g_col=""
+  if   [ "$p_gem" -lt "$RL_CRIT_LEFT" ]; then g_col="$RED"
+  elif [ "$p_gem" -lt "$RL_WARN_LEFT" ]; then g_col="$ORANGE"
+  fi
+  if [ -n "$g_col" ]; then g_part="${g_col}7d:${p_gem}${RESET}"
+  else g_part="7d:${p_gem}"; fi
+  t_col="$RL_3P"
+  if   [ "$p_3p" -lt "$RL_CRIT_LEFT" ]; then t_col="$RED"
+  elif [ "$p_3p" -lt "$RL_WARN_LEFT" ]; then t_col="$ORANGE"
+  fi
+  if [ -n "$t_col" ]; then t_part="${t_col}${p_3p}${RESET}"
+  else t_part="${p_3p}"; fi
+  seg="${g_part}+${t_part}%"
+else
+  seg=$(rl_seg 7d "$week")
+fi
 rt=$(fmt_reset "$week_reset")
 if [ -n "$seg" ] && [ -n "$rt" ]; then
   seg="${seg}/${rt}"
