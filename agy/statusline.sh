@@ -3,7 +3,7 @@
 # Semantic, color-coded status line for Antigravity CLI (matching claude-code-status-line).
 #
 # Segments:
-#   <agent_state>  dir  <branch>  ∆:C+N/<bal>  <model>•<eff>  5h:X% 7d:Y[+Z]%/X.X{d|h|m}  <mode>
+#   <agent_state>  dir  [<branch>]  ∆:C+N/<bal>  <model>•<eff>  5h:X% 7d:Y[+Z]%/X.X{d|h|m}  <mode>
 #
 # Color layers:
 #
@@ -33,7 +33,7 @@
 #               Neon warm light gold.
 #
 #   INFORMATION (git state):
-#     - branch      : muted gray (38;5;245) on MAIN_BRANCH, bold bright cyan (1;38;5;51) off main
+#     - branch      : omitted on MAIN_BRANCH, bold bright cyan (1;38;5;51) off main
 #     - ∆:C+N/<bal> : C changed tracked files (yellow), N new/untracked files (green),
 #                     <bal> net tracked line diff (+B green, -B red, 0 neutral, - neutral when none)
 #
@@ -50,10 +50,10 @@ input=$(cat)
 # ---- Configuration (override via environment) ------------------------------
 RL_WARN_LEFT="${STATUSLINE_RL_WARN_LEFT:-20}"             # rate-limit % left -> orange
 RL_CRIT_LEFT="${STATUSLINE_RL_CRIT_LEFT:-5}"              # rate-limit % left -> red
-MAIN_BRANCH="${STATUSLINE_MAIN_BRANCH:-main}"             # branch treated as "home"
+MAIN_BRANCH="${STATUSLINE_MAIN_BRANCH:-main}"             # home branch (omitted from display)
 
 # ---- ANSI palette (256-color) ----------------------------------------------
-GRAY=$'\033[38;5;245m'         # calm baseline: idle state, main branch, manual ask mode
+GRAY=$'\033[38;5;245m'         # calm baseline: idle state, manual ask/strict mode
 ORANGE=$'\033[38;5;208m'       # traffic light: warn
 RED=$'\033[38;5;196m'          # traffic light: critical / negative line balance
 GREEN=$'\033[38;5;40m'         # information: addition (new files, positive line balance)
@@ -252,13 +252,11 @@ col_n() {  # $1=number  $2=color
 
 # ---- git: branch + uncommitted counters ------------------------------------
 if [ -n "$branch" ]; then
-  if [ "$branch" = "$MAIN_BRANCH" ]; then
-    out="$out  ${GRAY}${branch}${RESET}"
-  else
+  if [ "$branch" != "$MAIN_BRANCH" ]; then
     out="$out  ${BRANCH_HI}${branch}${RESET}"
   fi
 
-  # ∆:C+N/<bal>  (always shown; C changed = yellow, N new = green, <bal> net line balance)
+  # ∆:C+N/<bal>  (always shown when branch is non-empty; C changed = yellow, N new = green, <bal> net line balance)
   porc=$(git -C "$cwd" --no-optional-locks status --porcelain 2>/dev/null)
   if [ -n "$porc" ]; then
     n=$(grep -c '^??' <<<"$porc")     # new (untracked)
