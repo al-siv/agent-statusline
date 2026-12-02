@@ -271,7 +271,6 @@ fmt_reset() {  # $1=remaining seconds -> X.X{d|h|m}
   printf '%s' "$val"
 }
 rl=""
-seg=$(rl_seg 5h "$five"); [ -n "$seg" ] && rl="$seg"
 seg=$(rl_seg 7d "$week")
 rt=$(fmt_reset "$week_reset")
 if [ -n "$seg" ] && [ -n "$rt" ]; then
@@ -279,6 +278,8 @@ if [ -n "$seg" ] && [ -n "$rt" ]; then
 elif [ -z "$seg" ] && [ -n "$rt" ]; then
   seg="7d:-/${rt}"
 fi
+[ -n "$seg" ] && rl="$seg"
+seg=$(rl_seg 5h "$five")
 [ -n "$seg" ] && rl="$rl${rl:+ }$seg"
 [ -n "$rl" ] && out="$out  $rl"
 

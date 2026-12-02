@@ -13,9 +13,10 @@ MAIN_BRANCH="${STATUSLINE_MAIN_BRANCH:-main}"             # home branch (omitted
 # ---- ANSI palette (256-color) ----------------------------------------------
 GRAY=$'\033[38;5;245m'         # calm baseline: idle state, manual ask/strict mode
 ORANGE=$'\033[38;5;208m'       # traffic light: warn
+ORANGE_B=$'\033[1;38;5;208m'   # traffic light: warn (bold, Gemini quota)
 RED=$'\033[38;5;196m'          # traffic light: critical / negative line balance
-RED_B=$'\033[1;38;5;196m'      # alert: no-git outside a git repository
-BOLD=$'\033[1m'                # identity fallback: unrecognized model (bold)
+RED_B=$'\033[1;38;5;196m'      # alert: no-git outside a git repository / critical (bold, Gemini quota)
+BOLD=$'\033[1m'                # bold neutral: unrecognized model / Gemini quota %
 GREEN=$'\033[38;5;40m'         # information: addition (new files, positive line balance)
 YELLOW=$'\033[38;5;220m'       # information: modified tracked files
 BRANCH_HI=$'\033[1;38;5;51m'   # information: off-main branch (bold bright cyan)
@@ -46,7 +47,7 @@ MODE_YOLO=$'\033[1;38;5;203m'  # access mode: unrestricted / always-proceed (bol
 
 RESET=$'\033[0m'
 if [ -n "${NO_COLOR:-}" ]; then
-  GRAY=""; ORANGE=""; RED=""; RED_B=""; BOLD=""; GREEN=""; YELLOW=""; BRANCH_HI=""; RL_3P=""
+  GRAY=""; ORANGE=""; ORANGE_B=""; RED=""; RED_B=""; BOLD=""; GREEN=""; YELLOW=""; BRANCH_HI=""; RL_3P=""
   STATE_INIT=""; STATE_WORK=""; STATE_TOOL=""; STATE_REV=""; STATE_ERR=""
   EFF_LOW=""; EFF_MED=""; EFF_HIGH=""; EFF_XHIGH=""
   OPUS=""; SONNET=""; FABLE=""; HAIKU=""; NEON=""
@@ -131,21 +132,34 @@ quota_parsed=$(jq -r --arg mid "$model_id" --arg mname "$raw_model" '
     [ $all[] | select((.key | bucket_family) == $fam or .key == $mid or .key == $mslug or .key == $nslug) ]
   else [] end) as $fam_entries |
   (if ($fam_entries | length) > 0 then $fam_entries else $all end) as $picked |
+  ((.rate_limits?.five_hour?.used_percentage? // null) | type == "number" and isfinite and (isnan | not)) as $has_rl_five |
   ((.rate_limits?.seven_day?.used_percentage? // null) | type == "number" and isfinite and (isnan | not)) as $has_rl_week |
+  ([ $picked[] | select(bucket_win(.key; .value) == "5h") | select((used_pct(.value) // "") != "") ][0] // null) as $five_entry |
   (
-    if ((.rate_limits?.five_hour?.used_percentage? // null) | type == "number" and isfinite and (isnan | not)) then
+    if $has_rl_five then
       (.rate_limits.five_hour.used_percentage | tostring)
-    else
-      ([ $picked[] | select(bucket_win(.key; .value) == "5h") | used_pct(.value) ][0] // "")
-    end
+    elif $five_entry != null then
+      used_pct($five_entry.value)
+    else "" end
   ) as $five |
+  (
+    if $has_rl_five then $fam
+    elif $five_entry != null then (($five_entry.key | bucket_family) | if . != "" then . else $fam end)
+    else "" end
+  ) as $five_fam |
+  ([ $picked[] | select(bucket_win(.key; .value) == "7d") | select((used_pct(.value) // "") != "") ][0] // null) as $week_entry |
   (
     if $has_rl_week then
       (.rate_limits.seven_day.used_percentage | tostring)
-    else
-      ([ $picked[] | select(bucket_win(.key; .value) == "7d") | used_pct(.value) ][0] // "")
-    end
+    elif $week_entry != null then
+      used_pct($week_entry.value)
+    else "" end
   ) as $week |
+  (
+    if $has_rl_week then $fam
+    elif $week_entry != null then (($week_entry.key | bucket_family) | if . != "" then . else $fam end)
+    else "" end
+  ) as $week_fam |
   (
     if ((.rate_limits?.seven_day?.resets_at? // null) | type == "number" and isfinite and (isnan | not) and . > 0) then
       (((.rate_limits.seven_day.resets_at - now) | if . < 0 then 0 else . end) | tostring)
@@ -163,10 +177,10 @@ quota_parsed=$(jq -r --arg mid "$model_id" --arg mname "$raw_model" '
     else ([ $all[] | select((.key | bucket_family) == "3p" and bucket_win(.key; .value) == "7d") | used_pct(.value) ][0] // "")
     end
   ) as $tp_week |
-  "\($five)\n\($week)\n\($week_reset)\n\($gem_week)\n\($tp_week)"
+  "\($five)\n\($week)\n\($week_reset)\n\($gem_week)\n\($tp_week)\n\($five_fam)\n\($week_fam)"
 ' <<<"$input" 2>/dev/null)
 
-five=""; week=""; week_reset=""; gem_week=""; tp_week=""
+five=""; week=""; week_reset=""; gem_week=""; tp_week=""; five_fam=""; week_fam=""
 if [ -n "$quota_parsed" ]; then
   {
     IFS= read -r five
@@ -174,6 +188,8 @@ if [ -n "$quota_parsed" ]; then
     IFS= read -r week_reset
     IFS= read -r gem_week
     IFS= read -r tp_week
+    IFS= read -r five_fam
+    IFS= read -r week_fam
   } <<EOF
 $quota_parsed
 EOF
@@ -294,14 +310,23 @@ rl_left_pct() {  # $1=used percent -> integer % left
     print s
   }'
 }
-rl_seg() {  # $1=label  $2=used percent
-  local p col=""
+rl_seg() {  # $1=label  $2=used percent  $3=bold(0|1)
+  local p col="" bold="${3:-0}"
   p=$(rl_left_pct "$2") || return 0
-  if   [ "$p" -lt "$RL_CRIT_LEFT" ]; then col="$RED"
-  elif [ "$p" -lt "$RL_WARN_LEFT" ]; then col="$ORANGE"
+  if [ "$bold" = "1" ]; then
+    if   [ "$p" -lt "$RL_CRIT_LEFT" ]; then col="$RED_B"
+    elif [ "$p" -lt "$RL_WARN_LEFT" ]; then col="$ORANGE_B"
+    else col="$BOLD"
+    fi
+    if [ -n "$col" ]; then printf '%s:%s%s%%%s' "$1" "$col" "$p" "$RESET"
+    else printf '%s:%s%%' "$1" "$p"; fi
+  else
+    if   [ "$p" -lt "$RL_CRIT_LEFT" ]; then col="$RED"
+    elif [ "$p" -lt "$RL_WARN_LEFT" ]; then col="$ORANGE"
+    fi
+    if [ -n "$col" ]; then printf '%s%s:%s%%%s' "$col" "$1" "$p" "$RESET"
+    else printf '%s:%s%%' "$1" "$p"; fi
   fi
-  if [ -n "$col" ]; then printf '%s%s:%s%%%s' "$col" "$1" "$p" "$RESET"
-  else printf '%s:%s%%' "$1" "$p"; fi
 }
 fmt_reset() {  # $1=remaining seconds -> X.X{d|h|m}
   [ -z "$1" ] && return
@@ -327,17 +352,16 @@ fmt_reset() {  # $1=remaining seconds -> X.X{d|h|m}
   printf '%s' "$val"
 }
 rl=""
-seg=$(rl_seg 5h "$five"); [ -n "$seg" ] && rl="$seg"
 p_gem=""; p_3p=""
 [ -n "$gem_week" ] && { p_gem=$(rl_left_pct "$gem_week") || p_gem=""; }
 [ -n "$tp_week" ] && { p_3p=$(rl_left_pct "$tp_week") || p_3p=""; }
 seg=""
 if [ -n "$p_gem" ] && [ -n "$p_3p" ] && [ "$p_3p" -lt 100 ]; then
-  g_col=""
-  if   [ "$p_gem" -lt "$RL_CRIT_LEFT" ]; then g_col="$RED"
-  elif [ "$p_gem" -lt "$RL_WARN_LEFT" ]; then g_col="$ORANGE"
+  if   [ "$p_gem" -lt "$RL_CRIT_LEFT" ]; then g_col="$RED_B"
+  elif [ "$p_gem" -lt "$RL_WARN_LEFT" ]; then g_col="$ORANGE_B"
+  else g_col="$BOLD"
   fi
-  if [ -n "$g_col" ]; then g_part="${g_col}7d:${p_gem}${RESET}"
+  if [ -n "$g_col" ]; then g_part="7d:${g_col}${p_gem}${RESET}"
   else g_part="7d:${p_gem}"; fi
   t_col="$RL_3P"
   if   [ "$p_3p" -lt "$RL_CRIT_LEFT" ]; then t_col="$RED"
@@ -347,7 +371,8 @@ if [ -n "$p_gem" ] && [ -n "$p_3p" ] && [ "$p_3p" -lt 100 ]; then
   else t_part="${p_3p}"; fi
   seg="${g_part}+${t_part}%"
 else
-  seg=$(rl_seg 7d "$week")
+  week_bold=0; [ "$week_fam" = "gemini" ] && week_bold=1
+  seg=$(rl_seg 7d "$week" "$week_bold")
 fi
 rt=$(fmt_reset "$week_reset")
 if [ -n "$seg" ] && [ -n "$rt" ]; then
@@ -355,6 +380,9 @@ if [ -n "$seg" ] && [ -n "$rt" ]; then
 elif [ -z "$seg" ] && [ -n "$rt" ]; then
   seg="7d:-/${rt}"
 fi
+[ -n "$seg" ] && rl="$seg"
+five_bold=0; [ "$five_fam" = "gemini" ] && five_bold=1
+seg=$(rl_seg 5h "$five" "$five_bold")
 [ -n "$seg" ] && rl="$rl${rl:+ }$seg"
 [ -n "$rl" ] && out="$out  $rl"
 

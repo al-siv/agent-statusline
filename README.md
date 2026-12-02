@@ -29,9 +29,9 @@ Single POSIX `sh` script ([`qoder/statusline-command.sh`](qoder/statusline-comma
 
 ### 2. Claude Code (`claude`)
 
-![Claude Code status line example: my-app  feature/login  ∆:2+1/+35  Sonnet 4.6•L  340k  5h:12% 7d:3%/2.4d](docs/claude-example.svg)
+![Claude Code status line example: my-app  feature/login  ∆:2+1/+35  Sonnet 4.6•L  340k  7d:3%/2.4d 5h:12%](docs/claude-example.svg)
 
-Semantic four-layer 256-color Bash script ([`claude/statusline.sh`](claude/statusline.sh)): directory, off-main git branch (omitted on `main`), sparse file/line-balance delta `∆:...` (hidden when clean; bold red `no-git` outside git), bold family-colored model + reasoning effort flag, context tokens against the resolved auto-compact window, and `5h`/`7d` rate-limit share left with reset countdown. Full spec, color layers, and env vars: [`rfc/claude.md`](rfc/claude.md).
+Semantic four-layer 256-color Bash script ([`claude/statusline.sh`](claude/statusline.sh)): directory, off-main git branch (omitted on `main`), sparse file/line-balance delta `∆:...` (hidden when clean; bold red `no-git` outside git), bold family-colored model + reasoning effort flag, context tokens against the resolved auto-compact window, and `7d`/`5h` rate-limit share left with reset countdown. Full spec, color layers, and env vars: [`rfc/claude.md`](rfc/claude.md).
 
 ### 3. Codex CLI (`codex`)
 
@@ -46,10 +46,10 @@ Declarative `[tui]` widget slice ([`codex/statusline.toml`](codex/statusline.tom
 ### 4. Antigravity CLI (`agy`)
 
 ```text
->>>  my-app  feat/statusline  ∆:2+1/+35  Orch. Neon•H  5h:82% 7d:97+87%/6.5d  accept-edits
+>>>  my-app  feat/statusline  ∆:2+1/+35  Orch. Neon•H  7d:97+87%/6.5d 5h:82%  accept-edits
 ```
 
-256-color Bash script ([`agy/statusline.sh`](agy/statusline.sh)) aligned with `claude`: fixed 3-char ASCII agent-state glyphs, directory, off-main branch (omitted on `main`), sparse `∆:...` (hidden when clean; bold red `no-git` outside git), bold 5-family colored shortened model + color-graded `•eff`, `5h`/`7d` quota left with reset countdown and optional secondary `3p`/Anthropic weekly share, and rightmost color-graded access mode. Full spec, palette, and env vars: [`rfc/agy.md`](rfc/agy.md).
+256-color Bash script ([`agy/statusline.sh`](agy/statusline.sh)) aligned with `claude`: fixed 3-char ASCII agent-state glyphs, directory, off-main branch (omitted on `main`), sparse `∆:...` (hidden when clean; bold red `no-git` outside git), bold 5-family colored shortened model + color-graded `•eff`, `7d`/`5h` quota left (bold Gemini % + reset countdown + optional secondary `3p`/Anthropic weekly share), and rightmost color-graded access mode. Full spec, palette, and env vars: [`rfc/agy.md`](rfc/agy.md).
 
 ## Sync & Installation
 
