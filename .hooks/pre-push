@@ -421,7 +421,7 @@ run_smoke_payload() { # $1=component $2=runner $3=abs_script
       out="$(cat "$HOOK_TMPDIR/out")"
       if [ -s "$HOOK_TMPDIR/err" ]; then
         report "$name smoke payload wrote to stderr."
-      elif [[ "$out" != *"Sonnet 4.6"* ]] || [[ "$out" != *"340k"* ]] || [[ "$out" != *"5h:12%"* ]] || [[ "$out" != *"7d:3%"*"/2.4d"* ]]; then
+      elif [[ "$out" != *$'\033[1;38;5;196mno-git\033[0m'* ]] || [[ "$out" != *$'\033[1;38;5;211mSonnet 4.6\033[0m'* ]] || [[ "$out" != *"340k"* ]] || [[ "$out" != *"5h:12%"* ]] || [[ "$out" != *"7d:3%"*"/2.4d"* ]]; then
         report "$name smoke payload output missing expected segments."
       fi
       if ! run_isolated "$runner" "$script" "$payload" 1 "$smoke_locale"; then
@@ -444,7 +444,7 @@ run_smoke_payload() { # $1=component $2=runner $3=abs_script
       out="$(cat "$HOOK_TMPDIR/out")"
       if [ -s "$HOOK_TMPDIR/err" ]; then
         report "$name smoke payload wrote to stderr."
-      elif [[ "$out" != *">>>"* ]] || [[ "$out" != *$'\033[38;5;222m4 Neon\033[0m'* ]] || [[ "$out" != *"5h:82%"* ]] || [[ "$out" != *"7d:97+"*$'\033[38;5;110m87\033[0m'"%/6.9d"* ]] || [[ "$out" != *"accept-edits"* ]]; then
+      elif [[ "$out" != *">>>"* ]] || [[ "$out" != *$'\033[1;38;5;196mno-git\033[0m'* ]] || [[ "$out" != *$'\033[1;38;5;222m4 Neon\033[0m'* ]] || [[ "$out" != *"5h:82%"* ]] || [[ "$out" != *"7d:97+"*$'\033[38;5;110m87\033[0m'"%/6.9d"* ]] || [[ "$out" != *"accept-edits"* ]]; then
         report "$name smoke payload output missing expected segments."
       fi
       if ! run_isolated "$runner" "$script" "$payload" 1 "$smoke_locale"; then

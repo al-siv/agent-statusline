@@ -17,17 +17,19 @@ MAIN_BRANCH="${STATUSLINE_MAIN_BRANCH:-main}"             # home branch (omitted
 # ---- ANSI palette (256-color) ----------------------------------------------
 ORANGE=$'\033[38;5;208m'       # traffic light: warn
 RED=$'\033[38;5;196m'          # traffic light: critical
+RED_B=$'\033[1;38;5;196m'      # alert: no-git outside a git repository
+BOLD=$'\033[1m'                # identity fallback: unrecognized model (bold)
 GREEN=$'\033[38;5;40m'         # information: addition (new files, positive line balance)
 YELLOW=$'\033[38;5;220m'       # information: modified tracked files
 CYAN=$'\033[38;5;45m'          # information: off main branch
 MAGENTA_B=$'\033[1;38;5;201m'  # attention: run config off default
-OPUS=$'\033[38;5;135m'         # identity: Opus   (purple)
-SONNET=$'\033[38;5;211m'       # identity: Sonnet (pink)
-FABLE=$'\033[38;5;43m'         # identity: Fable  (turquoise)
-HAIKU=$'\033[38;5;75m'         # identity: Haiku  (sky blue)
+OPUS=$'\033[1;38;5;135m'       # identity: Opus   (bold purple)
+SONNET=$'\033[1;38;5;211m'     # identity: Sonnet (bold pink)
+FABLE=$'\033[1;38;5;43m'       # identity: Fable  (bold turquoise)
+HAIKU=$'\033[1;38;5;75m'       # identity: Haiku  (bold sky blue)
 RESET=$'\033[0m'
 if [ -n "${NO_COLOR:-}" ]; then
-  ORANGE=""; RED=""; GREEN=""; YELLOW=""; CYAN=""; MAGENTA_B=""
+  ORANGE=""; RED=""; RED_B=""; BOLD=""; GREEN=""; YELLOW=""; CYAN=""; MAGENTA_B=""
   OPUS=""; SONNET=""; FABLE=""; HAIKU=""; RESET=""
 fi
 
@@ -59,19 +61,12 @@ branch=$(git -C "$cwd" --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/nu
 
 out="$dir"
 
-# Colors a number only when it is greater than 0; otherwise leaves it neutral.
-col_n() {  # $1=number  $2=color
-  if [ "$1" -gt 0 ] 2>/dev/null; then printf '%s%s%s' "$2" "$1" "$RESET"
-  else printf '%s' "$1"; fi
-}
-
-# ---- git: branch + uncommitted counters ------------------------------------
+# ---- git: branch + sparse delta (or bold red no-git outside git) -----------
 if [ -n "$branch" ]; then
   if [ "$branch" != "$MAIN_BRANCH" ]; then
     out="$out  ${CYAN}${branch}${RESET}"
   fi
 
-  # ∆:C+N/<bal>  (always shown when branch is non-empty; C changed = yellow, N new = green, <bal> net tracked line diff)
   porc=$(git -C "$cwd" --no-optional-locks status --porcelain 2>/dev/null)
   if [ -n "$porc" ]; then
     n=$(grep -c '^??' <<<"$porc")     # new (untracked)
@@ -80,9 +75,15 @@ if [ -n "$branch" ]; then
   diffstat=$(git -C "$cwd" --no-optional-locks diff HEAD --numstat 2>/dev/null)
   la=$(LC_ALL=C awk '$1 ~ /^[0-9]+$/ {a+=$1} END{printf "%.0f", a+0}' <<<"$diffstat")
   lr=$(LC_ALL=C awk '$2 ~ /^[0-9]+$/ {d+=$2} END{printf "%.0f", d+0}' <<<"$diffstat")
-  if [ "$la" -eq 0 ] && [ "$lr" -eq 0 ]; then
-    bal_s="-"
-  else
+
+  delta=""
+  if [ "$c" -gt 0 ] 2>/dev/null; then
+    delta="${YELLOW}${c}${RESET}"
+  fi
+  if [ "$n" -gt 0 ] 2>/dev/null; then
+    delta="${delta}+${GREEN}${n}${RESET}"
+  fi
+  if [ "$la" -gt 0 ] || [ "$lr" -gt 0 ]; then
     bal=$(( la - lr ))
     if [ "$bal" -gt 0 ]; then
       bal_s="${GREEN}+${bal}${RESET}"
@@ -91,11 +92,15 @@ if [ -n "$branch" ]; then
     else
       bal_s="0"
     fi
+    delta="${delta}/${bal_s}"
   fi
-  out="$out  ∆:$(col_n "$c" "$YELLOW")+$(col_n "$n" "$GREEN")/${bal_s}"
+  [ -n "$delta" ] && out="$out  ∆:${delta}"
+else
+  if [ -n "$RED_B" ]; then out="$out  ${RED_B}no-git${RESET}"
+  else out="$out  no-git"; fi
 fi
 
-# ---- model (one color per family; display name first, then model id) -------
+# ---- model (always bold; one color per family, display name then id) -------
 if [ -n "$model" ]; then
   mcol=""
   for src in "$model" "$model_id"; do
@@ -107,6 +112,7 @@ if [ -n "$model" ]; then
     esac
     [ -n "$mcol" ] && break
   done
+  [ -z "$mcol" ] && mcol="$BOLD"
   if [ -n "$mcol" ]; then out="$out  ${mcol}${model}${RESET}"
   else out="$out  $model"; fi
 fi
