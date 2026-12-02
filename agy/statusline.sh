@@ -132,21 +132,14 @@ quota_parsed=$(jq -r --arg mid "$model_id" --arg mname "$raw_model" '
     [ $all[] | select((.key | bucket_family) == $fam or .key == $mid or .key == $mslug or .key == $nslug) ]
   else [] end) as $fam_entries |
   (if ($fam_entries | length) > 0 then $fam_entries else $all end) as $picked |
-  ((.rate_limits?.five_hour?.used_percentage? // null) | type == "number" and isfinite and (isnan | not)) as $has_rl_five |
   ((.rate_limits?.seven_day?.used_percentage? // null) | type == "number" and isfinite and (isnan | not)) as $has_rl_week |
-  ([ $picked[] | select(bucket_win(.key; .value) == "5h") | select((used_pct(.value) // "") != "") ][0] // null) as $five_entry |
   (
-    if $has_rl_five then
+    if ((.rate_limits?.five_hour?.used_percentage? // null) | type == "number" and isfinite and (isnan | not)) then
       (.rate_limits.five_hour.used_percentage | tostring)
-    elif $five_entry != null then
-      used_pct($five_entry.value)
-    else "" end
+    else
+      ([ $picked[] | select(bucket_win(.key; .value) == "5h") | used_pct(.value) ][0] // "")
+    end
   ) as $five |
-  (
-    if $has_rl_five then $fam
-    elif $five_entry != null then (($five_entry.key | bucket_family) | if . != "" then . else $fam end)
-    else "" end
-  ) as $five_fam |
   ([ $picked[] | select(bucket_win(.key; .value) == "7d") | select((used_pct(.value) // "") != "") ][0] // null) as $week_entry |
   (
     if $has_rl_week then
@@ -177,10 +170,10 @@ quota_parsed=$(jq -r --arg mid "$model_id" --arg mname "$raw_model" '
     else ([ $all[] | select((.key | bucket_family) == "3p" and bucket_win(.key; .value) == "7d") | used_pct(.value) ][0] // "")
     end
   ) as $tp_week |
-  "\($five)\n\($week)\n\($week_reset)\n\($gem_week)\n\($tp_week)\n\($five_fam)\n\($week_fam)"
+  "\($five)\n\($week)\n\($week_reset)\n\($gem_week)\n\($tp_week)\n\($week_fam)"
 ' <<<"$input" 2>/dev/null)
 
-five=""; week=""; week_reset=""; gem_week=""; tp_week=""; five_fam=""; week_fam=""
+five=""; week=""; week_reset=""; gem_week=""; tp_week=""; week_fam=""
 if [ -n "$quota_parsed" ]; then
   {
     IFS= read -r five
@@ -188,7 +181,6 @@ if [ -n "$quota_parsed" ]; then
     IFS= read -r week_reset
     IFS= read -r gem_week
     IFS= read -r tp_week
-    IFS= read -r five_fam
     IFS= read -r week_fam
   } <<EOF
 $quota_parsed
@@ -381,8 +373,7 @@ elif [ -z "$seg" ] && [ -n "$rt" ]; then
   seg="7d:-/${rt}"
 fi
 [ -n "$seg" ] && rl="$seg"
-five_bold=0; [ "$five_fam" = "gemini" ] && five_bold=1
-seg=$(rl_seg 5h "$five" "$five_bold")
+seg=$(rl_seg 5h "$five")
 [ -n "$seg" ] && rl="$rl${rl:+ }$seg"
 [ -n "$rl" ] && out="$out  $rl"
 
