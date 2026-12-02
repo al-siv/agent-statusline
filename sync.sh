@@ -16,7 +16,7 @@
 #                      exit 1 — дрифт, exit 2 — ошибка чтения/разбора/сравнения)
 #   ./sync.sh push [qoder|claude|codex|agy ...]
 #                      репо -> рантайм и привязка в конфиге (репо — источник правды)
-#   ./sync.sh pull     предупредить и отказать в записи (contract-first:
+#   ./sync.sh pull     предупредить и отказать в записи (repo-first:
 #                      править в репо, затем push)
 #   ./sync.sh pull --confirmed <qoder|claude|codex|agy ...>
 #                      принять копию из рантайма после явного подтверждения
@@ -24,14 +24,14 @@
 #
 # Безопасность:
 #   - Синхронизируются только артефакты компонентов и их целевые ключи в
-#     конфигах; файлы харнесса (AGENTS.md, contracts/, analysis/, docs/,
-#     .hooks/, sync.sh, harness-check.sh) в рантайм не попадают.
+#     конфигах; файлы харнесса (AGENTS.md, rfc/, analysis/, docs/,
+#     .hooks/, sync.sh) в рантайм не попадают.
 #   - Остальные ключи и секции ~/.qoder-cn/settings.json, ~/.claude/settings.json
 #     и ~/.codex/config.toml (включая секреты MCP-серверов) не затрагиваются.
 #   - Файл ~/.gemini/antigravity-cli/settings.json защищён системной границей
 #     Antigravity CLI и скриптом sync.sh не читается и не изменяется.
 #   - Вызов pull без подтверждения никогда не пишет файлы: он классифицирует
-#     дрифт и отказывает, как в родительском харнессе ~/dev/agent-skills.
+#     дрифт и отказывает.
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -772,8 +772,8 @@ cmd_pull() {
         if [ -n "$pending_pull" ]; then
             {
                 echo "warning: pull overwrites repo artifacts with runtime copies."
-                echo "The repo is the source of truth (contract-first): edit in"
-                echo "the repo and push. Pull bypasses the contract cycle."
+                echo "The repo is the source of truth (repo-first): edit in the"
+                echo "repo and push, or harmonize rfc/<component>.md after adopting."
                 echo ""
                 echo "runtime differs from repo for: $pending_pull"
                 echo ""

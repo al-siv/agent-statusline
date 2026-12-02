@@ -1,49 +1,7 @@
 #!/usr/bin/env bash
-#
-# Semantic, color-coded status line for Antigravity CLI (matching claude-code-status-line).
-#
-# Segments:
-#   <agent_state>  dir  [<branch>]  ∆:C+N/<bal>  <model>•<eff>  5h:X% 7d:Y[+Z]%/X.X{d|h|m}  <mode>
-#
-# Color layers:
-#
-#   TRAFFIC LIGHT (approaching a hard ceiling, a quantitative gradient):
-#     - quota left 5h / 7d  : orange < RL_WARN_LEFT% left, red < RL_CRIT_LEFT% left;
-#                             secondary 3p/Anthropic 7d share in muted steel blue (38;5;110)
-#                             when < 100% (7d reset suffix /X.X{d|h|m}, +, and % in dual 7d stay neutral)
-#
-#   AGENT STATE GRADATION (leftmost segment):
-#     - idle                         : ===  muted gray (38;5;245)
-#     - initializing, authenticating : ...  sky blue (38;5;75)
-#     - thinking, working            : >>>  bold bright cyan (1;38;5;81)
-#     - tool_use, merging            : ***  bold amber-gold (1;38;5;214)
-#     - reviewing                    : ???  bold electric magenta (1;38;5;201)
-#     - error                        : !!!  bold red (1;38;5;196)
-#     - other (unknown)              : raw <state>  bold bright cyan (1;38;5;81)
-#
-#   EFFORT GRADATION (distinct color per reasoning effort level):
-#     - L  (low)       : bold coral-red (1;38;5;203)
-#     - M  (medium)    : bold amber-gold (1;38;5;214)
-#     - H  (high)      : bold lime-green (1;38;5;118)
-#     - XH / X (xhigh/max) : bold electric magenta (1;38;5;201)
-#
-#   IDENTITY (which model is running, a categorical label; regular weight):
-#     - model : one hue per family -- Opus/Carbon/Orchestrator purple,
-#               Sonnet/Hydrogen pink, Fable/Argon turquoise, Haiku/Flash sky blue,
-#               Neon warm light gold.
-#
-#   INFORMATION (git state):
-#     - branch      : omitted on MAIN_BRANCH, bold bright cyan (1;38;5;51) off main
-#     - ∆:C+N/<bal> : C changed tracked files (yellow), N new/untracked files (green),
-#                     <bal> net tracked line diff (+B green, -B red, 0 neutral, - neutral when none)
-#
-#   ACCESS MODE GRADATION (rightmost segment):
-#     - ask / strict         : muted gray (38;5;245)
-#     - plan                 : sky blue (38;5;75)
-#     - accept-edits         : bold amber-gold (1;38;5;214)
-#     - auto                 : bold lime-green (1;38;5;118)
-#     - best-of-n            : purple (38;5;135)
-#     - yolo                 : bold coral-red (1;38;5;203)
+# Semantic, 256-color status line for Antigravity CLI (reads StatusLineData JSON on stdin).
+# Spec, palette, env vars, and design decisions: rfc/agy.md.
+# Dependencies: bash, jq, git, awk.
 
 input=$(cat)
 

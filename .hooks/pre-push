@@ -1,46 +1,21 @@
 #!/usr/bin/env bash
-# pre-push: не пушить репозиторий, пока нарушены инварианты релиза.
-# Активация: git config core.hooksPath .hooks
+# pre-push: block pushes when release invariants are violated; also usable as a
+# fast local preflight (`./.hooks/pre-push </dev/null`).
+# Activation: git config core.hooksPath .hooks
 #
-# Этот файл — единственный владелец перечня гейтов (AGENTS.md на него ссылается).
-#
-# Гейты (модель ~/dev/agent-skills, адаптированная к компонентам статус-лайна):
-#   1. drift — repo и рантайм расходятся (./sync.sh status). Код возврата
-#      различает исходы: 1 = дрифт (нарушение), >=2 = чекер не вынес вердикта.
-#      Оба блокируют пуш: непроверенное не равно проверенному.
-#   2. contract-per-object — каждый компонент из OBJECTS: артефакт на месте,
-#      контракт contracts/<name>.md, журнал contracts/<name>-journal.md, ровно
-#      одна строка IDX с такой целью. И в обратную сторону: каждый файл в
-#      contracts/*.md (кроме AGENTS.md) принадлежит компоненту из OBJECTS —
-#      пустой или урезанный список не снимает проверки молча, а осиротевший
-#      контракт или журнал блокирует пуш (RULE-references-resolve). BACKLOG
-#      пуст по построению: контрактная система установлена вместе с компонентами.
-#   2b. shape — контракт несёт все семь секций-якорей и не несёт маркеров
-#      дельта-модели (## Scope / ## History / ## Implementation status,
-#      frontmatter version:): контракт — всегда гомогенизированное настоящее.
-#   2c. idx-reverse — цель ссылки каждой строки IDX ведёт на существующий файл
-#      контракта компонента, а идентификаторы IDX-N не дублируются.
-#   3. links — относительные цели markdown-ссылок и изображений в отслеживаемых *.md
-#      разбираются через CommonMark AST (`pandoc -f commonmark -t json` + `python3`),
-#      разрешаются от каталога содержащего файла и остаются внутри репозитория
-#      (RULE-references-resolve). Схемы URI, root-relative (/path), protocol-relative
-#      (//host) и чистые якоря (#section) пропускаются; fenced-блоки (``` и ~~~)
-#      не разбираются; нечитаемый файл — нарушение, а отсутствие pandoc/python3 или
-#      сбой git ls-files / парсера — отсутствие вердикта.
-#   4. render — каждый артефакт из OBJECTS проверяется по своему формату:
-#      - shell-скрипты (*.sh) разбираются интерпретатором своего shebang
-#        (`#!/bin/sh` -> `dash -n` или `sh -n`; `#!/usr/bin/env bash` /
-#        `#!/bin/bash` -> `bash -n`) и на пустом входе (`printf ''` и `printf '{}'`)
-#        завершаются с кодом 0 и непустым выводом (INV-4);
-#      - декларативные срезы (*.toml) содержат только секцию `[tui]` с валидным
-#        непустым массивом строк `status_line` и булевым `status_line_use_colors`.
-#   5. harness-pin — ./harness-check.sh check чист (харнесс родителя не
-#      расходится с пином либо адаптация выполнена); exit >=2 — отсутствие
-#      вердикта, тоже нарушение.
-#
-# Граница проверки: гейты читают индекс и рабочее дерево, а не содержимое
-# пушащихся коммитов; список refs съедается из stdin и печатается при
-# блокировке, чтобы отказ был сопоставим с тем, что реально уходит.
+# Gates:
+#   1. drift      — repo and runtime stay in sync (`./sync.sh status`); on a real
+#                   `git push` (non-empty PUSH_REFS), also block uncommitted
+#                   tracked diffs so pushed HEAD matches the deployed runtime.
+#   2. rfc-exists — bidirectional match between OBJECTS and `rfc/<name>.md`
+#                   (every component has a readable non-empty RFC; no orphan RFCs).
+#   3. links      — relative Markdown links/images in tracked `*.md` resolve
+#                   inside the repository root (CommonMark AST via pandoc + python3).
+#   4. render     — shell artifacts pass shebang syntax (`dash -n`/`sh -n`/`bash -n`),
+#                   `shellcheck`, isolated non-git degradation (`""`, `"{}"`, `"{bad"` ->
+#                   exit 0, non-empty stdout, empty stderr), and synthetic payload
+#                   smoke checks (default, `NO_COLOR=1`, `LC_ALL=fr_FR.UTF-8` when
+#                   installed); TOML slices pass `[tui]` schema validation.
 set -euo pipefail
 
 REPO_DIR="$(git rev-parse --show-toplevel)"
@@ -48,199 +23,131 @@ cd "$REPO_DIR"
 fail=0
 no_verdict=0
 
-# Компоненты: '<файл-артефакт>:<имя контракта>', по одному на строку. Новый
-# компонент добавляется сюда вместе с контрактом и журналом. Пробелы в именах
-# не поддерживаются: список разбирается построчно, а пробел в имени разъелся
-# бы с обходом.
+# Components: '<artifact-path>:<component-name>', one per line (no spaces).
 OBJECTS="qoder/statusline-command.sh:qoder
 claude/statusline.sh:claude
 codex/statusline.toml:codex
 agy/statusline.sh:agy"
 
-CONTRACT_ANCHORS="map purpose invariants specification gates risks qa"
-
 report() { echo "pre-push: $*" >&2; fail=1; }
-no_verdict_report() { report "$*: чекер не вынес вердикта — непроверяемое не равно проверенному"; no_verdict=1; }
+no_verdict_report() { report "$*: checker produced no verdict — unverified is not passed"; no_verdict=1; }
 
-# git передаёт список refs на stdin. Он читается только при неинтерактивном
-# входе: ручной прогон хука из терминала не должен ждать закрытия tty.
-# На Bash 3.2 закрытый дескриптор 0 может быть переиспользован пайпом
-# подстановки команды, оставляя cat заблокированным на самом себе.
+# Read git's stdin ref list only when non-interactive (safe on Bash 3.2).
 PUSH_REFS=""
 if ! { : 3<&0; } 2>/dev/null; then
-  no_verdict_report "stdin (fd 0) закрыт — список пушащихся refs недоступен"
+  no_verdict_report "stdin (fd 0) is closed — cannot read push refs"
 elif [ ! -t 0 ] && ! PUSH_REFS="$(cat 2>/dev/null)"; then
-  no_verdict_report "не удалось прочитать список refs из stdin"
+  no_verdict_report "failed to read push refs from stdin"
 fi
+
 HOOK_TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/pre-push.XXXXXX" 2>/dev/null)" || {
-  no_verdict_report "mktemp не смог создать временный каталог"
-  echo "pre-push: пуш заблокирован; исправьте нарушения и повторите git push." >&2
-  echo "pre-push: часть проверок не вынесла вердикта и не считается пройденной." >&2
+  no_verdict_report "mktemp failed to create temp directory"
+  echo "pre-push: push blocked; fix violations and retry." >&2
   exit 1
 }
 trap 'rm -rf "$HOOK_TMPDIR"' EXIT
 
-# --- Гейт 1: дрифт репо <-> рантайм -----------------------------------------
+# --- Gate 1: repo <-> runtime drift (+ clean tracked tree on real push) ------
 sync_out="$(./sync.sh status </dev/null 2>&1)" && sync_rc=0 || sync_rc=$?
 case "$sync_rc" in
   0) ;;
   1)
-    report "drift между репо и рантаймом:"
+    report "drift between repo and runtime:"
     printf '%s\n' "$sync_out" >&2
-    echo "pre-push: разрешите дрифт (./sync.sh push либо pull с подтверждением) и повторите git push." >&2
+    echo "pre-push: resolve drift (./sync.sh push or ./sync.sh pull --confirmed) and retry." >&2
     ;;
   *)
-    report "./sync.sh status не вынес вердикта (exit $sync_rc):"
+    report "./sync.sh status failed without verdict (exit $sync_rc):"
     printf '%s\n' "$sync_out" >&2
-    no_verdict_report "чекер дрифта недоступен"
+    no_verdict_report "drift checker unavailable"
     ;;
 esac
 
-# --- Гейт 5: сверка с харнессом родителя ------------------------------------
-hc_out="$(./harness-check.sh check </dev/null 2>&1)" && hc_rc=0 || hc_rc=$?
-case "$hc_rc" in
-  0) ;;
-  1)
-    report "харнесс родителя расходится с пином — адаптация не выполнена:"
-    printf '%s\n' "$hc_out" >&2
-    echo "pre-push: см. AGENTS.md, «Связка с харнессом agent-skills»." >&2
-    ;;
-  *)
-    report "вывод ./harness-check.sh check (exit $hc_rc):"
-    printf '%s\n' "$hc_out" >&2
-    no_verdict_report "чекер пина недоступен"
-    ;;
-esac
-
-# --- Цель первой markdown-ссылки строки (безопасна при pipefail) -------------
-first_link_dest() { { grep -oE '\]\([^)]+\)' || true; } | head -1 | sed -E 's/^\]\((.*)\)$/\1/'; }
-
-# --- Гейт 2/2b: компонент, пара файлов, форма контракта ---------------------
-if [ ! -f contracts/AGENTS.md ]; then
-  report "contracts/AGENTS.md отсутствует — IDX негде проверять."
-elif [ ! -r contracts/AGENTS.md ]; then
-  report "contracts/AGENTS.md не читается — IDX не проверен."
+if [ -n "$PUSH_REFS" ]; then
+  diff_rc=0
+  git diff --quiet HEAD -- 2>/dev/null || diff_rc=$?
+  if [ "$diff_rc" -eq 1 ]; then
+    report "uncommitted changes in tracked files — commit or stash before git push so HEAD matches runtime."
+  elif [ "$diff_rc" -ne 0 ]; then
+    no_verdict_report "git diff HEAD check failed (exit $diff_rc)"
+  fi
 fi
 
+# --- Gate 2: bidirectional OBJECTS <-> rfc/<name>.md -------------------------
 covered=""
 while IFS= read -r entry; do
   [ -n "$entry" ] || continue
-  case "$entry" in *[[:space:]]*) report "запись OBJECTS='$entry' содержит пробел — имена не разбираются."; continue ;; esac
+  case "$entry" in *[[:space:]]*) report "OBJECTS entry '$entry' contains whitespace."; continue ;; esac
   file="${entry%%:*}"
   name="${entry##*:}"
   covered="$covered $name.md"
 
   if [ ! -f "$file" ]; then
-    report "артефакт '$file' из OBJECTS отсутствует в дереве — проверки компонента '$name' не выполнены."
-    continue
-  fi
-  contract="contracts/$name.md"
-  journal="contracts/$name-journal.md"
-
-  if [ ! -f "$contract" ]; then
-    report "компонент '$file' без контракта: $contract (MUST: контракт не позже первой правки; contract-first)."
-    continue
-  fi
-  if [ ! -r "$contract" ]; then
-    report "контракт '$contract' не читается — форма контракта не проверена."
-    continue
-  fi
-  if [ ! -f "$journal" ]; then
-    report "компонент '$file' без журнала: $journal (MUST: журнал создаётся вместе с контрактом)."
-  elif [ ! -r "$journal" ]; then
-    report "журнал '$journal' не читается."
+    report "artifact '$file' from OBJECTS is missing."
+  elif [ ! -r "$file" ]; then
+    report "artifact '$file' is not readable."
   fi
 
-  idx_count=0
-  if [ -f contracts/AGENTS.md ] && [ -r contracts/AGENTS.md ]; then
-    while IFS= read -r dest; do
-      [ "$dest" = "$name.md" ] && idx_count=$((idx_count + 1))
-    done < <({ grep -E '^- \*\*IDX-[0-9]+\*\*' contracts/AGENTS.md || true; } | while IFS= read -r line; do printf '%s\n' "$line" | first_link_dest; done)
-  fi
-  if [ "$idx_count" -ne 1 ]; then
-    report "у '$name' строк IDX с целью ($name.md) в contracts/AGENTS.md: $idx_count (нужна ровно одна)."
+  rfc="rfc/$name.md"
+  if [ ! -f "$rfc" ]; then
+    report "component '$name' is missing its RFC: $rfc"
+  elif [ ! -r "$rfc" ]; then
+    report "RFC '$rfc' is not readable."
+  elif [ ! -s "$rfc" ]; then
+    report "RFC '$rfc' is empty."
   fi
 
-  for anchor in $CONTRACT_ANCHORS; do
-    if ! grep -qE "^## .*\{#$anchor\}" "$contract"; then
-      report "в $contract нет обязательной секции {#$anchor} (Map, Purpose, Invariants, Specification, Gates, Risks, Q&A)."
+  if [ -n "$PUSH_REFS" ]; then
+    if ! git cat-file -e "HEAD:$file" 2>/dev/null; then
+      report "artifact '$file' is not committed in HEAD."
     fi
-  done
-  if grep -qE '^##[[:space:]]*(Scope|History|Implementation status)([[:space:]]|\{|:|$)' "$contract"; then
-    report "в $contract остался маркер дельта-модели (Scope/History/Implementation status) — дельты сворачиваются в Specification, история живёт в журнале."
-  fi
-  if awk '/^[[:space:]]*---[[:space:]]*$/{n++; next} n==1 && /^[[:space:]]*version:/ {found=1} END {exit !found}' "$contract"; then
-    report "в $contract есть frontmatter-поле version: — у контракта нет маркеров версии (версию несёт журнал)."
+    if ! git cat-file -e "HEAD:$rfc" 2>/dev/null; then
+      report "RFC '$rfc' is not committed in HEAD."
+    fi
   fi
 done <<< "$OBJECTS"
 
-# --- Гейт 2 (обратная половина): каждый файл в contracts/ назван в OBJECTS ---
-for contract_file in contracts/*.md; do
-  [ -e "$contract_file" ] || continue
-  base="$(basename "$contract_file")"
-  case "$base" in AGENTS.md) continue ;; esac
-  stem="${base%-journal.md}"
-  stem="${stem%.md}"
-  found=0
-  for known in $covered; do
-    [ "$known" = "$stem.md" ] && found=1
-  done
-  if [ "$found" -eq 0 ]; then
-    report "$contract_file — файл в contracts/ без строки компонента в OBJECTS хука: его компонент не проверяется."
-  fi
+for rfc_file in rfc/*.md; do
+  [ -e "$rfc_file" ] || continue
+  base="$(basename "$rfc_file")"
+  case " $covered " in
+    *" $base "*) ;;
+    *) report "$rfc_file has no matching component in OBJECTS." ;;
+  esac
 done
 
-# --- Гейт 2c: обратная проверка IDX (по цели первой ссылки и уникальности ID) -
-if [ -f contracts/AGENTS.md ] && [ -r contracts/AGENTS.md ]; then
-  seen_idx_ids=""
-  while IFS= read -r idx_line; do
-    [ -n "$idx_line" ] || continue
-    idx_id="$(printf '%s\n' "$idx_line" | { grep -oE 'IDX-[0-9]+' || true; } | head -1)"
-    if [ -n "$idx_id" ]; then
-      case " $seen_idx_ids " in
-        *" $idx_id "*) report "дублирующийся идентификатор $idx_id в contracts/AGENTS.md." ;;
-        *) seen_idx_ids="$seen_idx_ids $idx_id" ;;
-      esac
-    fi
-    idx_target="$(printf '%s\n' "$idx_line" | first_link_dest)"
-    if [ -z "$idx_target" ]; then
-      report "строка IDX в contracts/AGENTS.md не содержит ссылки на контракт: $idx_line"
-      continue
-    fi
-    case "$idx_target" in
-      AGENTS.md|*-journal.md|*/*)
-        report "строка IDX в contracts/AGENTS.md ведёт не на контракт компонента: contracts/$idx_target."
-        ;;
-      *.md)
-        if [ ! -f "contracts/$idx_target" ]; then
-          report "строка IDX в contracts/AGENTS.md ведёт на отсутствующий contracts/$idx_target."
-        fi
-        ;;
-      *)
-        report "строка IDX в contracts/AGENTS.md ведёт не на контракт компонента: contracts/$idx_target."
-        ;;
-    esac
-  done < <(grep -E '^- \*\*IDX-[0-9]+\*\*' contracts/AGENTS.md || true)
-fi
-
-# --- Гейт 3: относительные ссылки markdown разрешаются внутри репозитория ----
+# --- Gate 3: relative Markdown links resolve inside repo (CommonMark AST) ----
 markdown_rc=0
-# Раскрытие sparse-индекса может писать ошибки отсутствующих деревьев и всё же
-# завершаться с кодом 0; трассировка отключается, а непустой stderr блокирует.
 (
   for trace_var in ${!GIT_TRACE@}; do unset "$trace_var"; done
-  git --no-lazy-fetch --no-replace-objects -c advice.sparseIndexExpanded=false \
-    -c trace2.normalTarget=0 -c trace2.eventTarget=0 -c trace2.perfTarget=0 \
-    ls-files -z '*.md'
+  if [ -n "$PUSH_REFS" ]; then
+    git --no-lazy-fetch --no-replace-objects -c advice.sparseIndexExpanded=false \
+      -c trace2.normalTarget=0 -c trace2.eventTarget=0 -c trace2.perfTarget=0 \
+      ls-files -z '*.md'
+  else
+    git --no-lazy-fetch --no-replace-objects -c advice.sparseIndexExpanded=false \
+      -c trace2.normalTarget=0 -c trace2.eventTarget=0 -c trace2.perfTarget=0 \
+      ls-files -z --cached --others --exclude-standard '*.md'
+  fi
 ) > "$HOOK_TMPDIR/md-list" 2> "$HOOK_TMPDIR/md-err" || markdown_rc=$?
-if [ "$markdown_rc" -ne 0 ] || [ -s "$HOOK_TMPDIR/md-err" ]; then
+del_rc=0
+: > "$HOOK_TMPDIR/md-deleted"
+if [ -z "$PUSH_REFS" ] && [ "$markdown_rc" -eq 0 ] && [ ! -s "$HOOK_TMPDIR/md-err" ]; then
+  (
+    for trace_var in ${!GIT_TRACE@}; do unset "$trace_var"; done
+    git --no-lazy-fetch --no-replace-objects -c advice.sparseIndexExpanded=false \
+      -c trace2.normalTarget=0 -c trace2.eventTarget=0 -c trace2.perfTarget=0 \
+      ls-files -z --deleted '*.md'
+  ) > "$HOOK_TMPDIR/md-deleted" 2>> "$HOOK_TMPDIR/md-err" || del_rc=$?
+fi
+if [ "$markdown_rc" -ne 0 ] || [ "$del_rc" -ne 0 ] || [ -s "$HOOK_TMPDIR/md-err" ]; then
   while IFS= read -r line; do echo "pre-push:   $line" >&2; done < "$HOOK_TMPDIR/md-err"
-  no_verdict_report "git ls-files не вынес вердикт (exit $markdown_rc)"
+  no_verdict_report "git ls-files failed (exit ${markdown_rc}/${del_rc})"
 elif ! command -v python3 >/dev/null 2>&1 || ! command -v pandoc >/dev/null 2>&1; then
-  no_verdict_report "python3 и pandoc требуются для проверки CommonMark-ссылок (гейт 3)"
+  no_verdict_report "python3 and pandoc are required for CommonMark link checks (gate 3)"
 else
   link_rc=0
-  python3 - "$REPO_DIR" "$HOOK_TMPDIR/md-list" > "$HOOK_TMPDIR/link-findings" 2> "$HOOK_TMPDIR/link-err" <<'PY' || link_rc=$?
+  python3 - "$REPO_DIR" "$HOOK_TMPDIR/md-list" "$HOOK_TMPDIR/md-deleted" > "$HOOK_TMPDIR/link-findings" 2> "$HOOK_TMPDIR/link-err" <<'PY' || link_rc=$?
 import json
 import os
 import re
@@ -251,7 +158,18 @@ from urllib.parse import unquote, urlsplit
 
 repo_real = os.path.realpath(sys.argv[1])
 list_bytes = Path(sys.argv[2]).read_bytes()
-paths = [p.decode("utf-8", errors="surrogateescape") for p in list_bytes.split(b"\0") if p]
+del_bytes = Path(sys.argv[3]).read_bytes()
+deleted = {p.decode("utf-8", errors="surrogateescape") for p in del_bytes.split(b"\0") if p}
+seen = set()
+paths = []
+for raw in list_bytes.split(b"\0"):
+    if not raw:
+        continue
+    p = raw.decode("utf-8", errors="surrogateescape")
+    if p in deleted or p in seen:
+        continue
+    seen.add(p)
+    paths.append(p)
 
 def emit(kind, msg):
     clean = msg.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
@@ -270,12 +188,12 @@ def walk_urls(node):
 for md in paths:
     md_path = os.path.join(repo_real, md)
     if not os.path.isfile(md_path) or not os.access(md_path, os.R_OK):
-        emit("REPORT", f"{md} отслеживается, но не читается — ссылки этого файла не проверены.")
+        emit("REPORT", f"{md} is tracked but not readable — links unchecked.")
         continue
     try:
         text = Path(md_path).read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        emit("NOVERDICT", f"не удалось прочитать {md}: {exc}")
+        emit("NOVERDICT", f"failed to read {md}: {exc}")
         continue
     res = subprocess.run(
         ["pandoc", "-f", "commonmark", "-t", "json"],
@@ -285,12 +203,12 @@ for md in paths:
     )
     if res.returncode != 0:
         err_msg = res.stderr.strip() or f"exit {res.returncode}"
-        emit("NOVERDICT", f"pandoc не смог разобрать {md}: {err_msg}")
+        emit("NOVERDICT", f"pandoc failed on {md}: {err_msg}")
         continue
     try:
         ast = json.loads(res.stdout)
     except json.JSONDecodeError as exc:
-        emit("NOVERDICT", f"pandoc вернул некорректный JSON для {md}: {exc}")
+        emit("NOVERDICT", f"pandoc returned invalid JSON for {md}: {exc}")
         continue
     md_dir = os.path.dirname(md_path)
     for url in walk_urls(ast):
@@ -299,7 +217,7 @@ for md in paths:
         try:
             parsed = urlsplit(url)
         except ValueError as exc:
-            emit("REPORT", f"некорректный URL в {md}: {url} ({exc})")
+            emit("REPORT", f"malformed URL in {md}: {url} ({exc})")
             continue
         if parsed.scheme or parsed.netloc or parsed.path.startswith("/"):
             continue
@@ -307,42 +225,54 @@ for md in paths:
         if not cleaned:
             continue
         if cleaned.startswith("/") or os.path.isabs(cleaned):
-            emit("REPORT", f"абсолютный путь в относительной ссылке {md}: {url}")
+            emit("REPORT", f"absolute path in relative link {md}: {url}")
             continue
         if "\0" in cleaned:
-            emit("REPORT", f"недопустимый NUL-байт в ссылке {md}: {url}")
+            emit("REPORT", f"NUL byte in link {md}: {url}")
             continue
         target_path = os.path.join(md_dir, cleaned)
         if not os.path.exists(target_path):
-            emit("REPORT", f"битая ссылка в {md}: {cleaned}")
+            emit("REPORT", f"broken link in {md}: {cleaned}")
             continue
         resolved = os.path.realpath(target_path)
         if resolved != repo_real and not resolved.startswith(repo_real + os.sep):
-            emit("REPORT", f"ссылка в {md} выходит за пределы репозитория: {cleaned}")
+            emit("REPORT", f"link in {md} escapes repository: {cleaned}")
 PY
   if [ "$link_rc" -ne 0 ] || [ -s "$HOOK_TMPDIR/link-err" ]; then
     while IFS= read -r line; do echo "pre-push:   $line" >&2; done < "$HOOK_TMPDIR/link-err"
-    no_verdict_report "проверка CommonMark-ссылок завершилась с ошибкой (exit $link_rc)"
+    no_verdict_report "CommonMark link checker failed (exit $link_rc)"
   else
     while IFS=$'\t' read -r -d '' kind msg; do
       case "$kind" in
         REPORT) report "$msg" ;;
         NOVERDICT) no_verdict_report "$msg" ;;
-        *) no_verdict_report "неизвестный результат проверки ссылок: $kind" ;;
+        *) no_verdict_report "unknown link-checker result: $kind" ;;
       esac
     done < "$HOOK_TMPDIR/link-findings"
   fi
 fi
 
-# --- Гейт 4: артефакт разбирается и деградирует / валидируется по формату ----
-render_checked=0
-if command -v jq >/dev/null 2>&1; then
-  render_checked=1
-else
-  no_verdict_report "jq недоступен — проверка рендера не выполнена"
+# --- Gate 4: syntax, shellcheck, isolated degradation + smoke, TOML schema ---
+render_ready=1
+if ! command -v jq >/dev/null 2>&1; then
+  no_verdict_report "jq is required for render checks (gate 4)"
+  render_ready=0
 fi
+if ! command -v shellcheck >/dev/null 2>&1; then
+  no_verdict_report "shellcheck is required for shell script lint checks (gate 4)"
+  render_ready=0
+fi
+
 posix_shell="dash"
 command -v dash >/dev/null 2>&1 || posix_shell="sh"
+
+smoke_locale="C"
+if command -v locale >/dev/null 2>&1; then
+  avail_locales="$(locale -a 2>/dev/null || true)"
+  case $'\n'"$avail_locales"$'\n' in
+    *$'\nfr_FR.UTF-8\n'*) smoke_locale="fr_FR.UTF-8" ;;
+  esac
+fi
 
 validate_toml_slice() {
   local f="$1" awk_out awk_rc=0
@@ -441,71 +371,170 @@ EOF
   ' >/dev/null 2>&1
 }
 
-if [ "$render_checked" -eq 1 ]; then
+run_isolated() { # $1=runner $2=abs_script $3=stdin $4=no_color(0|1) $5=locale
+  local runner="$1" script="$2" payload="$3" nc="$4" loc="$5"
+  local rc=0
+  if [ "$nc" = "1" ]; then
+    (cd "$HOOK_TMPDIR" && env \
+      -u STATUSLINE_CTX_WINDOW -u STATUSLINE_CTX_WARN_PCT -u STATUSLINE_CTX_CRIT_PCT \
+      -u STATUSLINE_RL_WARN_LEFT -u STATUSLINE_RL_CRIT_LEFT -u STATUSLINE_SAFE_EFFORT \
+      -u STATUSLINE_MAIN_BRANCH -u CLAUDE_CODE_AUTO_COMPACT_WINDOW \
+      CLAUDE_CONFIG_DIR="$HOOK_TMPDIR" TMPDIR="$HOOK_TMPDIR" LC_ALL="$loc" NO_COLOR=1 \
+      "$runner" "$script") \
+      <<<"$payload" >"$HOOK_TMPDIR/out" 2>"$HOOK_TMPDIR/err" || rc=$?
+  else
+    (cd "$HOOK_TMPDIR" && env -u NO_COLOR \
+      -u STATUSLINE_CTX_WINDOW -u STATUSLINE_CTX_WARN_PCT -u STATUSLINE_CTX_CRIT_PCT \
+      -u STATUSLINE_RL_WARN_LEFT -u STATUSLINE_RL_CRIT_LEFT -u STATUSLINE_SAFE_EFFORT \
+      -u STATUSLINE_MAIN_BRANCH -u CLAUDE_CODE_AUTO_COMPACT_WINDOW \
+      CLAUDE_CONFIG_DIR="$HOOK_TMPDIR" TMPDIR="$HOOK_TMPDIR" LC_ALL="$loc" \
+      "$runner" "$script") \
+      <<<"$payload" >"$HOOK_TMPDIR/out" 2>"$HOOK_TMPDIR/err" || rc=$?
+  fi
+  return "$rc"
+}
+
+run_smoke_payload() { # $1=component $2=runner $3=abs_script
+  local name="$1" runner="$2" script="$3" payload="" out="" now_ts reset_ts
+  case "$name" in
+    qoder)
+      payload="{\"model\":{\"display_name\":\"Qwen3.8-Max\"},\"context_window\":{\"context_window_size\":400000,\"used_percentage\":11.4},\"credits\":{\"user_quota\":{\"total\":1000,\"remaining\":760}},\"workspace\":{\"current_dir\":\"$HOOK_TMPDIR\"}}"
+      if ! run_isolated "$runner" "$script" "$payload" 0 "$smoke_locale"; then
+        report "$name smoke payload failed (locale=$smoke_locale)."
+        return
+      fi
+      out="$(cat "$HOOK_TMPDIR/out")"
+      if [ -s "$HOOK_TMPDIR/err" ]; then
+        report "$name smoke payload wrote to stderr."
+      elif [[ "$out" != *"Qwen3.8-Max"* ]] || [[ "$out" != *" 400k"* ]] || [[ "$out" != *"ctx 11%"* ]] || [[ "$out" != *"cr 76%"* ]]; then
+        report "$name smoke payload output missing expected segments."
+      fi
+      ;;
+    claude)
+      now_ts="$(date +%s)"
+      reset_ts=$(( now_ts + 207360 ))
+      payload="{\"cwd\":\"$HOOK_TMPDIR\",\"model\":{\"display_name\":\"Sonnet 4.6\",\"id\":\"claude-sonnet-4-6\"},\"effort\":{\"level\":\"low\"},\"context_window\":{\"context_window_size\":1000000,\"current_usage\":{\"input_tokens\":100000,\"cache_creation_input_tokens\":100000,\"cache_read_input_tokens\":140000}},\"rate_limits\":{\"five_hour\":{\"used_percentage\":87.6},\"seven_day\":{\"used_percentage\":96.8,\"resets_at\":$reset_ts}}}"
+      if ! run_isolated "$runner" "$script" "$payload" 0 "$smoke_locale"; then
+        report "$name smoke payload failed (locale=$smoke_locale)."
+        return
+      fi
+      out="$(cat "$HOOK_TMPDIR/out")"
+      if [ -s "$HOOK_TMPDIR/err" ]; then
+        report "$name smoke payload wrote to stderr."
+      elif [[ "$out" != *"Sonnet 4.6"* ]] || [[ "$out" != *"340k"* ]] || [[ "$out" != *"5h:12%"* ]] || [[ "$out" != *"7d:3%"*"/2.4d"* ]]; then
+        report "$name smoke payload output missing expected segments."
+      fi
+      if ! run_isolated "$runner" "$script" "$payload" 1 "$smoke_locale"; then
+        report "$name NO_COLOR smoke payload failed."
+        return
+      fi
+      out="$(cat "$HOOK_TMPDIR/out")"
+      if [ -s "$HOOK_TMPDIR/err" ]; then
+        report "$name NO_COLOR smoke payload wrote to stderr."
+      elif [[ "$out" == *$'\033['* ]]; then
+        report "$name emitted ANSI escape codes under NO_COLOR=1."
+      fi
+      ;;
+    agy)
+      payload="{\"agent_state\":\"working\",\"cycle_mode\":\"accept-edits\",\"cwd\":\"$HOOK_TMPDIR\",\"model\":{\"display_name\":\"Gemini 4 Neon (High)\",\"id\":\"gemini-4-neon-high\"},\"quota\":{\"gemini-5h\":{\"remaining_fraction\":0.82},\"gemini-weekly\":{\"remaining_fraction\":0.97,\"reset_in_seconds\":596160},\"3p-weekly\":{\"remaining_fraction\":0.87,\"reset_in_seconds\":596160}}}"
+      if ! run_isolated "$runner" "$script" "$payload" 0 "$smoke_locale"; then
+        report "$name smoke payload failed (locale=$smoke_locale)."
+        return
+      fi
+      out="$(cat "$HOOK_TMPDIR/out")"
+      if [ -s "$HOOK_TMPDIR/err" ]; then
+        report "$name smoke payload wrote to stderr."
+      elif [[ "$out" != *">>>"* ]] || [[ "$out" != *$'\033[38;5;222m4 Neon\033[0m'* ]] || [[ "$out" != *"5h:82%"* ]] || [[ "$out" != *"7d:97+"*$'\033[38;5;110m87\033[0m'"%/6.9d"* ]] || [[ "$out" != *"accept-edits"* ]]; then
+        report "$name smoke payload output missing expected segments."
+      fi
+      if ! run_isolated "$runner" "$script" "$payload" 1 "$smoke_locale"; then
+        report "$name NO_COLOR smoke payload failed."
+        return
+      fi
+      out="$(cat "$HOOK_TMPDIR/out")"
+      if [ -s "$HOOK_TMPDIR/err" ]; then
+        report "$name NO_COLOR smoke payload wrote to stderr."
+      elif [[ "$out" == *$'\033['* ]]; then
+        report "$name emitted ANSI escape codes under NO_COLOR=1."
+      fi
+      ;;
+  esac
+}
+
+if [ "$render_ready" -eq 1 ]; then
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
     case "$entry" in *[[:space:]]*) continue ;; esac
     file="${entry%%:*}"
-    [ -f "$file" ] || continue
-    if [ ! -r "$file" ]; then
-      report "артефакт '$file' не читается — проверка рендера не выполнена."
-      continue
-    fi
+    name="${entry##*:}"
+    [ -f "$file" ] && [ -r "$file" ] || continue
+    abs_file="$REPO_DIR/$file"
     case "$file" in
       *.toml)
         if ! validate_toml_slice "$file"; then
-          report "$file не прошёл структурную проверку TOML-среза [tui] (нужны валидные status_line и status_line_use_colors без посторонних ключей)."
+          report "$file failed [tui] TOML slice validation."
         fi
         ;;
       *.sh)
         shebang="$(head -n 1 "$file" 2>/dev/null || true)"
-        runner=""
+        runner="" sc_dialect=""
         case "$shebang" in
           "#!/bin/sh"|"#! /bin/sh"|"#!/usr/bin/env sh")
-            runner="$posix_shell"
+            runner="$posix_shell"; sc_dialect="sh"
             ;;
           "#!/usr/bin/env bash"|"#!/bin/bash"|"#! /bin/bash")
             if command -v bash >/dev/null 2>&1; then
-              runner="bash"
+              runner="bash"; sc_dialect="bash"
             else
-              no_verdict_report "bash недоступен для проверки $file"
+              no_verdict_report "bash unavailable to check $file"
               continue
             fi
             ;;
           *)
-            report "в $file неизвестный или отсутствующий shebang '$shebang' — диалект проверки не определён."
+            report "$file has unknown or missing shebang '$shebang'."
             continue
             ;;
         esac
         if ! "$runner" -n "$file" </dev/null 2>/dev/null; then
-          report "$file не разбирается синтаксически ($runner -n)."
+          report "$file failed syntax check ($runner -n)."
           continue
         fi
-        for sample_in in "" "{}"; do
-          render_out="$(printf '%s' "$sample_in" | "$runner" "$file" 2>/dev/null)" && render_rc=0 || render_rc=$?
+        sc_out="$(shellcheck -s "$sc_dialect" "$file" 2>&1)" && sc_rc=0 || sc_rc=$?
+        if [ "$sc_rc" -ne 0 ]; then
+          report "$file failed shellcheck (-s $sc_dialect):"
+          printf '%s\n' "$sc_out" >&2
+        fi
+        deg_ok=1
+        for sample_in in "" "{}" "{bad"; do
+          render_rc=0
+          run_isolated "$runner" "$abs_file" "$sample_in" 0 C || render_rc=$?
           if [ "$render_rc" -ne 0 ]; then
-            report "$file завершился с кодом $render_rc на входе '$sample_in' (деградация по INV-4 нарушена)."
-            break
-          elif [ -z "$render_out" ]; then
-            report "$file не вывел ничего на входе '$sample_in' — строка должна оставаться непустой."
-            break
+            report "$file exited $render_rc on input '$sample_in' in isolated non-git dir."
+            deg_ok=0; break
+          elif [ -s "$HOOK_TMPDIR/err" ]; then
+            report "$file wrote to stderr on input '$sample_in' in isolated non-git dir."
+            deg_ok=0; break
+          elif [ ! -s "$HOOK_TMPDIR/out" ] || [ -z "$(tr -d '\r\n' < "$HOOK_TMPDIR/out")" ]; then
+            report "$file produced empty output on input '$sample_in' in isolated non-git dir."
+            deg_ok=0; break
           fi
         done
+        [ "$deg_ok" -eq 1 ] && run_smoke_payload "$name" "$runner" "$abs_file"
         ;;
       *)
-        report "неизвестный тип артефакта '$file' в OBJECTS — проверка рендера не определена."
+        report "unsupported artifact type '$file' in OBJECTS."
         ;;
     esac
   done <<< "$OBJECTS"
 fi
 
 if [ "$fail" -ne 0 ]; then
-  echo "pre-push: пуш заблокирован; исправьте нарушения и повторите git push." >&2
+  echo "pre-push: push blocked; fix violations and retry." >&2
   if [ "$no_verdict" -ne 0 ]; then
-    echo "pre-push: часть проверок не вынесла вердикта и не считается пройденной." >&2
+    echo "pre-push: some checks produced no verdict and do not count as passed." >&2
   fi
   if [ -n "$PUSH_REFS" ]; then
-    echo "pre-push: отклонённые refs:" >&2
+    echo "pre-push: rejected refs:" >&2
     printf '%s\n' "$PUSH_REFS" | sed 's/^/  /' >&2
   fi
   exit 1

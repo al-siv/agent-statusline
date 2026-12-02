@@ -1,60 +1,42 @@
-# AGENTS.md — Политика репозитория agent-statusline
+# AGENTS.md — agent-statusline repository policy
 
-Единый репозиторий статус-лайнов для рабочих CLI-харнессов макбука. Источник правды — этот репозиторий (`~/dev/agent-statusline`); синхронизация рантайм-артефактов и привязок в конфигурационных файлах харнессов выполняется скриптом `sync.sh`:
+Single source of truth for CLI status lines on macOS. Each component has one runtime artifact and one living user RFC (`rfc/<component>.md`); Git history is the sole changelog.
 
-- **Qoder CLI (`qoder`)**: скрипт `qoder/statusline-command.sh` → рантайм `~/.qoder-cn/statusline-command.sh` (доступен через симлинк `~/.qoder`) + секция `.statusLine` в `~/.qoder-cn/settings.json`.
-- **Claude Code (`claude`)**: скрипт `claude/statusline.sh` (превью `docs/claude-example.svg`) → рантайм `~/.claude/statusline.sh` + секция `.statusLine` в `~/.claude/settings.json` (`STATUSLINE_SAFE_EFFORT="medium high xhigh" bash ~/.claude/statusline.sh`).
-- **Codex CLI (`codex`)**: декларативный TOML-срез `codex/statusline.toml` → ключи `status_line` и `status_line_use_colors` в секции `[tui]` файла `~/.codex/config.toml` (без затрагивания секретов MCP-серверов и остальных таблиц `config.toml`).
-- **Antigravity CLI (`agy`)**: скрипт `agy/statusline.sh` → рантайм `~/.gemini/antigravity-cli/statusline.sh` (файл `~/.gemini/antigravity-cli/settings.json` закрыт системной границей защиты Antigravity, поэтому `sync.sh` синхронизирует только скрипт; см. [analysis/2026-11-15-multi-harness-statusline-research.md](analysis/2026-11-15-multi-harness-statusline-research.md)).
+## Components and runtime boundaries
 
-Описание компонентов и публичный workflow — в `README.md` (публичный текст — английский); здесь — правила, которых README не покрывает.
+| Component | Artifact | RFC | Runtime target managed by `sync.sh` |
+|---|---|---|---|
+| `qoder` | [`qoder/statusline-command.sh`](qoder/statusline-command.sh) | [`rfc/qoder.md`](rfc/qoder.md) | `~/.qoder-cn/statusline-command.sh` + `.statusLine` in `~/.qoder-cn/settings.json` |
+| `claude` | [`claude/statusline.sh`](claude/statusline.sh) | [`rfc/claude.md`](rfc/claude.md) | `~/.claude/statusline.sh` + `.statusLine` in `~/.claude/settings.json` |
+| `codex` | [`codex/statusline.toml`](codex/statusline.toml) | [`rfc/codex.md`](rfc/codex.md) | `[tui]` keys `status_line`, `status_line_use_colors` in `~/.codex/config.toml` |
+| `agy` | [`agy/statusline.sh`](agy/statusline.sh) | [`rfc/agy.md`](rfc/agy.md) | `~/.gemini/antigravity-cli/statusline.sh` (script-only) |
 
-## Связка с харнессом agent-skills
+- **Protected boundaries:** never read or edit `~/.gemini/antigravity-cli/settings.json` (Antigravity system boundary) and never commit or overwrite unrelated keys/secrets in `~/.codex/config.toml` or `settings.json`.
+- **Repo-first; foreign drift is not your commit:** edit artifacts here, then `./sync.sh push [component...]`. Adopt live-session runtime edits only after drift inspection and explicit user approval via `./sync.sh pull --confirmed <component...>`. Surface foreign or unexpected drift instead of adopting or committing it silently.
+- **Confirmation boundary:** runtime deployment (`./sync.sh push`), runtime adoption (`./sync.sh pull --confirmed`), `git push`, and destructive actions require explicit user confirmation within stated scope.
 
-Этот харнесс — адаптация харнесса репо `~/dev/agent-skills` к проекту статус-лайнов CLI-харнессов (`qoder`, `claude`, `codex`, `agy`). Адаптация, а не редукция: переносится всё, что не противоречит природе проекта. Связка — **процедурная, а не ссылочная**: в политиках нет категории «принципы родителя», поэтому зависимость управляется механикой сверки, а не прямой отсылкой.
+## Harmonized user RFC (`rfc/<component>.md`)
 
-- **Пин.** `.harness-pin` хранит sha256 файлов харнесса родителя (`AGENTS.md`, `rules/skill-authoring.md`, `rules/verification.md`, `.hooks/pre-push`; `sync.sh` родителя не пинуется как механика синхронизации каталогов скиллов), дату последней адаптации этого репо и **базу каждого файла** — коммит родителя, из которого снят его хэш (`dirty(<HEAD>)`, если содержимое не совпадает ни с одним коммитом — снимок с рабочего дерева). Без базы чтение дельты сводится к перебору истории, а смешанность баз из пина не видна (случай пина 2026-08-17 — в research этой адаптации). Git-состояние родителя дальше не фиксируется: его коммиты — преимущественно доработка скиллов, к этому проекту отношения не имеют. Содержимое не копируется — зеркалирование запрещено.
-- **Сверка.** `./harness-check.sh check` сравнивает текущее состояние родителя с пином. Расхождение (exit 1) запускает процедуру адаптации:
-  1. Разобрать изменения родителя — от базы каждого файла, как её записал пин (`git -C ~/dev/agent-skills diff <база файла> -- <файл>` для коммита; для `dirty(<HEAD>)` проверить, совпадает ли какой-либо commit blob в истории родителя с записанным sha256 — при совпадении читать diff от того коммита, иначе считать прежний снимок недоступным и пересмотреть текущий файл целиком; поиск по дате использовать только для устаревшей голой отметки `dirty` или отсутствующей базы).
-  2. По каждому изменению решить, переносится ли оно в локальную адаптацию: изменение, конфликтующее с правилом этого репо, требует локальной правки; неприменимое к компонентам статус-лайна — отклоняется с записью в `analysis/`.
-  3. Применить локальные изменения по правилам этого репо (contract-first там, где затронут компонент).
-  4. `./harness-check.sh pin` — переписать пин по текущему состоянию родителя. Пин переписывается только после выполненной адаптации.
-- **Периодичность.** Сверка выполняется перед релизом (пушем) и по запросу; при расхождении адаптация обязательна до пуша.
-- **Локальность.** Правки решают задачи этого проекта подходящими средствами: объект контракта — компонент статус-лайна (`qoder`, `claude`, `codex`, `agy`), а не скилл; синхронизация — исполняемые скрипты и точечные срезы настроек (`.statusLine` в `settings.json` для `qoder`/`claude`, `[tui]` в `config.toml` для `codex`), а не каталоги скиллов; маппинг артефакт↔контракт объявлен в хуке (`OBJECTS`); BACKLOG отсутствует по построению. Репо родителя не синхронизирует, не зеркалирует и не гейтит этот репо.
-- **Граница.** Правки харнесса родителя не вносятся из этого репо: изменения там идут в его собственном цикле (см. QA-1 в [`contracts/qoder.md`](contracts/qoder.md)).
+`rfc/<component>.md` is the **sole owner of user-level visual and behavioral requirements (what & why)**; the script or TOML file is the **sole owner of implementation mechanics (how)**. Keep `README.md` and script header comments brief pointers to `rfc/<component>.md` so UX changes never require 3-way editing.
 
-## Жёсткие правила
+- **Owns:** layout example, segment order and visibility rules, color semantics and ANSI codes, env vars and config bindings, UX edge cases, non-obvious decisions, and non-goals.
+- **Excludes:** `jq`/`sed`/`awk` expressions, shell variable names, Bash portability mechanics, test checklists, YAML frontmatter, numbered item IDs (`INV-N`/`QA-N`), dates, and version/change logs.
+- **Harmonization:** keep only the current desired state. Rewrite or delete superseded requirements and decisions in place — never keep journals or "previously" notes (Git history holds provenance).
+- **Conciseness:** keep each RFC brief and scannable (typically ~150–900 words depending on component surface area) using four flat headings: `## Раскладка и сегменты`, `## Цвета и семантика`, `## Конфигурация и рантайм`, `## Решения и границы`.
 
-- **Repo-first.** Правки компонентов вносятся в этот репозиторий, затем `./sync.sh push`. Правка прямо в рантайме допустима только как побочный продукт живой сессии — тогда `./sync.sh pull` (предупреждение и классификация дрифта) и только после явного подтверждения `./sync.sh pull --confirmed <component...>` (`qoder`, `claude`, `codex`, `agy`), до ближайшего коммита, не позже.
-- **Не пушить при нарушениях.** После локальной активации (`git config core.hooksPath .hooks`) pre-push hook (`.hooks/`, скрытый — `sync.sh` его не трогает) блокирует `git push` при любом нарушении; перечень гейтов и их границы владеются шапкой `.hooks/pre-push`, здесь — только смысл. Код возврата чекера различает нарушение и отсутствие вердикта; непроверенное не считается проверенным и не пушится.
-- **Сверка с родителем.** Перед пушем `./harness-check.sh check` чист (машинно — гейт сверки пина в перечне хука); при расхождении — процедура адаптации из секции «Связка с харнессом agent-skills».
-- **Чужой дрифт — не свой коммит.** Если `sync.sh status` или `git status` показывают изменения, которые ты не делал, — не adopt и не коммитить молча: показать пользователю и решить.
-- **Коммиты** — conventional (`feat:` / `fix:` / `docs:` / `chore:`), скоуп коммита = одно осмысленное изменение, без эмодзи. История до 2026-08-14 велась в императивном стиле и не переписывается.
-- **Правка механики харнесса.** Изменения `sync.sh`, `.hooks/pre-push`, `.hooks/post-commit`, `harness-check.sh`, `AGENTS.md`, `contracts/AGENTS.md`, workflow в `README.md` — одним коммитом с независимым аудитом отдельным агентом: независимый аудит кода — для исполняемой механики (`sync.sh`, `.hooks/`, `harness-check.sh`), независимый текстово-логический аудит (проверяемость требований, отсутствие противоречий и пробелов полномочий, соответствие живому коду) — для нормативных текстов; объективные находки (в методологиях со шкалой — уровня Low+, без шкалы — каждый установленный дефект) устраняются тем же изменением или принимаются пользователем с записанным решением (сообщение коммита / `analysis/`). После правки хука или `harness-check.sh` прогонять их машинно: на чистом дереве (exit 0) и на подставном нарушении каждого гейта (exit 1).
-- **Язык текстов.** Нормативные и служебные тексты репо — русский: корневые политики, контракты и журналы компонентов, комментарии механики харнесса; разметка (frontmatter, секции, ID) — английская. Исключение — `contracts/AGENTS.md`: он англоязычный, унаследован от родительской адаптации, и переписывается на русский только вместе со всей этой политикой. Английский обязателен для всего, что читает не этот репозиторий: `README.md`, комментарии и вывод артефактов статус-лайна, сообщения коммитов. Политика родителя (English-first и для нормативных текстов) не перенесена; основание и цена расхождения — в [analysis/2026-09-19-harness-adaptation-research.md](analysis/2026-09-19-harness-adaptation-research.md).
+## Workflow and proportional verification
 
-## Правка компонента
+1. **Align and harmonize:** clarify upfront only when UX intent or trade-offs are ambiguous. For clear requests, update `rfc/<component>.md` and the component artifact together in one pass. Pure internal bugfixes or refactors that do not alter user-visible behavior or documented decisions leave `rfc/` untouched.
+2. **Preflight check (`<1s`):** run `./.hooks/pre-push </dev/null` (checks runtime drift, `OBJECTS ↔ rfc/` bijection, CommonMark links, shell syntax + `shellcheck`, isolated non-git degradation and payload smoke tests, and TOML slice validity), plus targeted tests for any newly changed branch or edge case.
+3. **Proportional independent review:**
+   - *Routine visual, color, threshold, label, or RFC edits:* preflight + targeted branch check suffice; no subagent audit required.
+   - *Substantive parser/cache/state-machine logic or harness mechanics (`sync.sh`, `.hooks/pre-push`, `AGENTS.md`):* run **one** fresh independent read-only review (separate context, without author diagnosis or preferred verdict) and fix all objective defects. Mechanics edits also require isolated temp-dir tests verifying acceptance and refusal paths without touching `~/`.
+   - *Undocumented CLI stdin fields:* segments consuming newly discovered undocumented CLI fields require observed live-session confirmation (or explicit unverified labeling).
+4. **Deploy and commit:** run `./sync.sh push` (within deployment authorization) so `./sync.sh status` is clean, then create one coherent conventional commit (`feat:` / `fix:` / `docs:` / `chore:`, no emoji). Multi-component commits (e.g., `feat(claude,agy): ...`) are encouraged when one logical change spans several harnesses.
+5. **Pre-push hooks:** keep `git config core.hooksPath .hooks` active; never bypass `.hooks/pre-push` or push with failing/unverified checks. On a real `git push`, `.hooks/pre-push` also blocks uncommitted tracked diffs so pushed `HEAD` matches the deployed runtime.
 
-1. Эпизод `EP-N (status: pending)` в журнал `contracts/<component>-journal.md` — сначала: замысел дельты и список затронутых пунктов контракта; согласовать с пользователем. Компонент без пары контракт+журнал не редактируется: существующий без пары сначала получает backfill-контракт (снимок текущего состояния) + журнал, новый — проектируемую спецификацию + журнал с `EP-1 (status: pending)`.
-2. Гомогенизация контракта по RULE-homogenization (двунаправленная сверка), затем аудит черновика контракта по RULE-audit-pass (независимый проход отдельным агентом; находки и disposition — в журнал).
-3. Правка артефакта компонента (`qoder/statusline-command.sh`, `claude/statusline.sh`, `codex/statusline.toml` или `agy/statusline.sh`) по контракту.
-4. Доработка контракта, если реализация разошлась с замыслом эпизода (коррекция — в журнал); аудит рендера по RULE-audit-pass.
-5. `./sync.sh push` → `./sync.sh status` чист → статус эпизода implemented → коммит → пуш (pre-push гейты). Один эпизод = один коммит; пуш посреди эпизода запрещён.
-6. Если изменилось видимое пользователю поведение — обновить соответствующую секцию в `README.md` (и при необходимости `docs/claude-example.svg`) тем же или отдельным `docs:`-коммитом.
+## Language and research
 
-## Контракты и исследования
-
-Контракты — постоянные, объектно-центричные: один контракт на компонент в паре с журналом `<component>-journal.md` (модель snapshot + ledger: `tgwizard` → `~/dev/agent-skills` → этот репо). Контракт — гомогенизированная текущая спецификация, единственный нормативный источник, без маркеров версий; журнал — provenance (эпизоды, коррекции, хроника), нормативной силы не имеет. Директории `contracts/`, `analysis/` и `docs/` — не синхронизируемые рантайм-компоненты: `sync.sh` синхронизирует только артефакты статус-лайнов и их срезы настроек.
-
-- **MUST** — у каждого компонента из `OBJECTS` есть постоянный контракт `contracts/<component>.md` и журнал `contracts/<component>-journal.md` (появляются не позже первой правки компонента): контракт — исчерпывающая спецификация, из которой артефакт компонента восстановим практически как он есть. Контракт стоит впереди компонента: артефакт — рендер контракта для рантайма.
-- **MUST** — правка компонента без пары контракт+журнал не допускается; компонент без пары сначала получает backfill-контракт (фиксирует текущее состояние) и журнал, согласованные с пользователем, — и только затем редактируется.
-- **MUST** — цикл правки: эпизод в журнал (pending) → гомогенизация контракта со сверкой (RULE-homogenization) → аудит черновика по RULE-audit-pass → правка артефакта по контракту → аудит рендера по RULE-audit-pass → при расхождениях уточнение контракта и коррекция в журнале → статус эпизода implemented.
-- **MUST** — контракт никогда не позади кода: он равен ему или опережает его.
-- **MUST** — нормативная сила только у контракта: артефакт правится по контракту, запись журнала источником правки не является.
-- **MUST** — удаление компонента тем же изменением удаляет его контракт, журнал, строку IDX и секцию в README; архив — git-история.
-- **MUST** — правила авторства, нумерации и индекс контрактов — в [`contracts/AGENTS.md`](contracts/AGENTS.md).
-- **MUST** — исследование, на которое опирается контракт, лежит в `analysis/YYYY-MM-DD-<тема>-research.md` и явно указано в `refs` контракта.
-
-## Соседние репозитории и скиллы
-
-`~/dev/agent-skills` — источник адаптации харнесса; связка — пин-процедура (`harness-check.sh`); репо не синхронизируется и не зеркалируется. Скилл `publish-statusline` (там) публикует изменения этого репозитория по модели repo-first (QA-1 в [`contracts/qoder.md`](contracts/qoder.md)). Не создавать механических копий артефактов этого репо куда-либо ещё.
+- **English:** `AGENTS.md`, `README.md`, user-facing script output, new code comments, and commit messages (existing Russian comments in `sync.sh`/`.hooks/` stay legal until touched).
+- **Russian:** `rfc/*.md` (human-facing user specs).
+- **`analysis/`:** optional, non-normative empirical evidence only (e.g., undocumented CLI payload reverse-engineering) when it does not belong in `rfc/`. Keep no historical journals or harness adaptation logs.

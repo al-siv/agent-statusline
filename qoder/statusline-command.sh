@@ -1,19 +1,7 @@
 #!/bin/sh
-# Qoder CLI status line.
-# Renders one compact line:  ❯ model 400k | ctx 11% | cr 76% | AG 2 | +12/-3 | branch | ~/dev/tgwizard
-# cr = remaining percentage of the plan credit pool (credits.user_quota), taken
-# from the same session JSON; the CLI refreshes that snapshot, this script
-# never goes to the network or reads credentials.
-# AG = number of live subagents (only shown while > 0): the max of two
-# sources — Agent tool_use calls without a tool_result yet in the session
-# transcript, and non-terminal subagents/task-*.json registry entries (the
-# transcript misses background agents, whose tool_result is written at launch).
-# Window size (compact 4k/400k/1M) follows the model name; ctx shows USED
-# percentage (fills up as context is consumed), cr shows what is LEFT.
-# Diff segment = git working-tree stats (tracked + untracked), not session counters.
-# Branch is bright-magenta when not main; commit-less repos show a yellow
-# "no commits"; outside any repo shouts NO GIT! in bold red.
-# Reads session JSON from stdin.
+# Compact ANSI status line for Qoder CLI (reads session JSON on stdin).
+# Spec, colors, thresholds, and design decisions: rfc/qoder.md.
+# Dependencies: sh, jq, git (optional).
 
 input=$(cat)
 

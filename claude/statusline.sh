@@ -1,51 +1,6 @@
 #!/usr/bin/env bash
-#
-# claude-code-status-line -- a semantic, color-coded status line for Claude Code.
-#
-# Reads the status-line JSON on stdin and prints a single line to stdout.
-# Wire it into Claude Code via ~/.claude/settings.json:
-#
-#   "statusLine": { "type": "command", "command": "bash /path/to/statusline.sh" }
-#
-# Segments:
-#   dir  [<branch>]  ∆:C+N/<bal>  <model>•<eff>  NNNk  5h:X% 7d:Y%/X.X{d|h|m}
-#
-# 5h / 7d show the share of each rate-limit window still left (100 - used);
-# the optional /X.X{d|h|m} suffix on 7d shows the neutral countdown until reset.
-#
-# Color layers -- every color carries exactly one meaning:
-#
-#   TRAFFIC LIGHT (approaching a hard ceiling, a quantitative gradient):
-#     - context tokens NNNk : orange >= CTX_WARN_PCT%, red >= CTX_CRIT_PCT% of the
-#                             auto-compact window
-#     - rate limits 5h / 7d : orange < RL_WARN_LEFT% left, red < RL_CRIT_LEFT% left
-#                             (7d reset suffix /X.X{d|h|m} stays neutral)
-#     orange and red are used nowhere else.
-#
-#   ATTENTION (the run is configured off the safe default, a categorical flag),
-#   shown in bold magenta:
-#     - eff   : flagged when the effort level is not listed in SAFE_EFFORT
-#
-#   IDENTITY (which model is running, a categorical label; regular weight):
-#     - model : one hue per family -- Opus purple, Sonnet pink, Fable turquoise,
-#               Haiku blue. The family is read from the display name, then from
-#               the model id; an unrecognized model is left uncolored.
-#     The four hues are kept clear of every other layer's colors.
-#
-#   INFORMATION (data, not an alarm):
-#     - branch      : omitted on the main branch, cyan when not on the main branch
-#     - ∆:C+N/<bal> : C changed tracked files (yellow), N new/untracked files (green),
-#                     <bal> net tracked line diff (+B green; -B, 0, - neutral)
-#   green means "addition" (new files, positive net line balance); yellow means "modified".
-#
-# Token-count note: the figure is the input-side context size from
-# context_window.current_usage (input + cache creation + cache read tokens),
-# falling back to used_percentage / 100 * context_window_size. The thresholds are a
-# share of the auto-compact window, the context size at which Claude Code compacts
-# the conversation (see "Auto-compact window" below for how it is found).
-#
-# Honors NO_COLOR (https://no-color.org/): set NO_COLOR to disable all coloring.
-#
+# Semantic, four-layer 256-color status line for Claude Code (reads status JSON on stdin).
+# Spec, palette, env vars, and design decisions: rfc/claude.md.
 # Dependencies: bash, jq, git, awk.
 
 input=$(cat)
@@ -77,22 +32,27 @@ if [ -n "${NO_COLOR:-}" ]; then
 fi
 
 # ---- Fields from the status JSON -------------------------------------------
-cwd=$(jq -r '.workspace.current_dir // .cwd // "."' <<<"$input")
-proj=$(jq -r '.workspace.project_dir // empty' <<<"$input")
-dir=$(basename "$cwd" 2>/dev/null)
-model=$(jq -r '.model.display_name // empty' <<<"$input" | sed 's/ context)/)/')
-model_id=$(jq -r '.model.id // empty' <<<"$input")
-eff=$(jq -r '.effort.level // empty' <<<"$input")
+cwd=$(jq -r '(.workspace?.current_dir? | strings | select(length > 0)) // (.cwd? | strings | select(length > 0)) // "."' <<<"$input" 2>/dev/null)
+[ -z "$cwd" ] && cwd="."
+proj=$(jq -r '(.workspace?.project_dir? | strings) // empty' <<<"$input" 2>/dev/null)
+dir=$(basename -- "$cwd" 2>/dev/null); [ -z "$dir" ] && dir="."
+model=$(jq -r '(.model?.display_name? | strings) // empty' <<<"$input" 2>/dev/null | sed 's/ context)/)/')
+model_id=$(jq -r '(.model?.id? | strings) // empty' <<<"$input" 2>/dev/null)
+eff=$(jq -r '(.effort?.level? | strings) // empty' <<<"$input" 2>/dev/null)
 # Context tokens: exact input-side count from current_usage (the same formula
 # Claude Code uses for used_percentage); null before the first API call.
-ctx=$(jq -r '.context_window.current_usage
-  | if . == null then empty
-    else (.input_tokens // 0) + (.cache_creation_input_tokens // 0) + (.cache_read_input_tokens // 0)
-    end' <<<"$input")
-used=$(jq -r '.context_window.used_percentage // empty' <<<"$input")
-size=$(jq -r '.context_window.context_window_size // empty' <<<"$input")
-five=$(jq -r '.rate_limits.five_hour.used_percentage // empty' <<<"$input")
-week=$(jq -r '.rate_limits.seven_day.used_percentage // empty' <<<"$input")
+ctx=$(jq -r '(.context_window?.current_usage? // null)
+  | if type != "object" then empty
+    else (
+      ((.input_tokens? | select(type == "number" and isfinite and (isnan | not) and . >= 0)) // 0)
+      + ((.cache_creation_input_tokens? | select(type == "number" and isfinite and (isnan | not) and . >= 0)) // 0)
+      + ((.cache_read_input_tokens? | select(type == "number" and isfinite and (isnan | not) and . >= 0)) // 0)
+    ) | select(isfinite)
+    end' <<<"$input" 2>/dev/null)
+used=$(jq -r '(.context_window?.used_percentage? | select(type == "number" and isfinite and (isnan | not) and . >= 0)) // empty' <<<"$input" 2>/dev/null)
+size=$(jq -r '(.context_window?.context_window_size? | select(type == "number" and isfinite and (isnan | not) and . >= 1) | floor) // empty' <<<"$input" 2>/dev/null)
+five=$(jq -r '(.rate_limits?.five_hour?.used_percentage? | select(type == "number" and isfinite and (isnan | not))) // empty' <<<"$input" 2>/dev/null)
+week=$(jq -r '(.rate_limits?.seven_day?.used_percentage? | select(type == "number" and isfinite and (isnan | not))) // empty' <<<"$input" 2>/dev/null)
 week_reset=$(jq -r '(.rate_limits?.seven_day?.resets_at? // null) | if type == "number" and isfinite and (isnan | not) and . > 0 then ((. - now) | if . < 0 then 0 else . end) else empty end' <<<"$input" 2>/dev/null)
 
 branch=$(git -C "$cwd" --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null)
@@ -219,8 +179,13 @@ ctx_window() {
   case "$w" in ''|*[!0-9]*) w="";; esac
   [ "$w" = 0 ] && w=""
   if [ -n "$size" ] && [ -z "$CTX_WINDOW" ]; then
-    if [ -z "$w" ] || [ "$w" -gt "$size" ]; then w="$size"; fi
+    case "$size" in ''|*[!0-9]*) ;; *)
+      if [ "$size" -gt 0 ] && { [ -z "$w" ] || [ "$w" -gt "$size" ]; }; then w="$size"; fi
+      ;;
+    esac
   fi
+  case "$w" in ''|*[!0-9]*) w="";; esac
+  [ "$w" = 0 ] && w=""
   printf '%s' "$w"
 }
 
@@ -229,28 +194,47 @@ ctx_window() {
 # Colored by share of the auto-compact window: orange from CTX_WARN_PCT, red
 # from CTX_CRIT_PCT.
 if [ -z "$ctx" ] && [ -n "$used" ] && [ -n "$size" ]; then
-  ctx=$(awk -v u="$used" -v s="$size" 'BEGIN{printf "%.0f", u/100*s}')
+  ctx=$(LC_ALL=C awk -v u="$used" -v s="$size" 'BEGIN{
+    if (u !~ /^[+]?([0-9]+([.][0-9]+)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/) exit 1
+    if (s !~ /^[+]?([0-9]+([.][0-9]+)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/) exit 1
+    v = sprintf("%.0f", u/100*s)
+    if (v !~ /^[0-9]+$/ || length(v) > 18) exit 1
+    print v
+  }') || ctx=""
 fi
 if [ -n "$ctx" ]; then
-  tk=$(awk -v t="$ctx" 'BEGIN{printf "%.0f", t/1000}')
-  col=""
-  win=$(ctx_window)
-  if [ -n "$win" ]; then
-    case $(awk -v t="$ctx" -v w="$win" -v a="$CTX_WARN_PCT" -v c="$CTX_CRIT_PCT" \
-             'BEGIN{p = t * 100 / w; print (p >= c) ? 2 : (p >= a) ? 1 : 0}') in
-      2) col="$RED";;
-      1) col="$ORANGE";;
-    esac
+  tk=$(LC_ALL=C awk -v t="$ctx" 'BEGIN{
+    if (t !~ /^[+]?([0-9]+([.][0-9]+)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/) exit 1
+    v = sprintf("%.0f", t/1000)
+    if (v !~ /^[0-9]+$/ || length(v) > 18) exit 1
+    print v
+  }') || tk=""
+  if [ -n "$tk" ]; then
+    col=""
+    win=$(ctx_window)
+    if [ -n "$win" ]; then
+      case $(LC_ALL=C awk -v t="$ctx" -v w="$win" -v a="$CTX_WARN_PCT" -v c="$CTX_CRIT_PCT" \
+               'BEGIN{p = t * 100 / w; print (p >= c) ? 2 : (p >= a) ? 1 : 0}') in
+        2) col="$RED";;
+        1) col="$ORANGE";;
+      esac
+    fi
+    if [ -n "$col" ]; then out="$out  ${col}${tk}k${RESET}"; else out="$out  ${tk}k"; fi
   fi
-  if [ -n "$col" ]; then out="$out  ${col}${tk}k${RESET}"; else out="$out  ${tk}k"; fi
 fi
 
 # ---- TRAFFIC LIGHT: rate limits, as the share left -------------------------
 rl_seg() {  # $1=label  $2=used percent
   [ -z "$2" ] && return
   local p col=""
-  p=$(( 100 - $(printf '%.0f' "$2") ))
-  [ "$p" -lt 0 ] && p=0
+  p=$(LC_ALL=C awk -v u="$2" 'BEGIN {
+    if (u !~ /^[+-]?([0-9]+([.][0-9]+)?|[.][0-9]+)([eE][+-]?[0-9]+)?$/) exit 1
+    p = 100 - sprintf("%.0f", u)
+    if (p <= 0) p = 0
+    s = sprintf("%.0f", p)
+    if (s !~ /^[0-9]+$/ || length(s) > 18) exit 1
+    print s
+  }') || return 0
   if   [ "$p" -lt "$RL_CRIT_LEFT" ]; then col="$RED"
   elif [ "$p" -lt "$RL_WARN_LEFT" ]; then col="$ORANGE"
   fi
