@@ -1,83 +1,209 @@
 #!/bin/sh
-# Compact ANSI status line for Qoder CLI (reads session JSON on stdin).
-# Spec, colors, thresholds, and design decisions: rfc/qoder.md.
-# Dependencies: sh, jq, git (optional).
+# Semantic, 256-color status line for Qoder CLI (reads session JSON on stdin).
+# Spec, palette, env vars, and design decisions: rfc/qoder.md.
+# Dependencies: sh, jq, git, awk.
 
 input=$(cat)
 
-# Parse all fields in one jq invocation; newline-joined so empty fields
-# survive (tab-splitting would collapse empty values).
+# ---- Configuration (override via environment) ------------------------------
+CTX_WARN_PCT="${STATUSLINE_CTX_WARN_PCT:-60}"             # % of context window -> orange
+CTX_CRIT_PCT="${STATUSLINE_CTX_CRIT_PCT:-80}"             # % of context window -> red
+RL_WARN_LEFT="${STATUSLINE_RL_WARN_LEFT:-20}"             # credits % left -> orange
+RL_CRIT_LEFT="${STATUSLINE_RL_CRIT_LEFT:-5}"              # credits % left -> red
+MAIN_BRANCH="${STATUSLINE_MAIN_BRANCH:-main}"             # home branch (omitted from display)
+# A non-numeric override must not reach `[ -lt ]` or awk: it would write
+# "Illegal number" to stderr and drop the color silently
+case "$CTX_WARN_PCT" in ''|*[!0-9]*) CTX_WARN_PCT=60 ;; esac
+case "$CTX_CRIT_PCT" in ''|*[!0-9]*) CTX_CRIT_PCT=80 ;; esac
+case "$RL_WARN_LEFT" in ''|*[!0-9]*) RL_WARN_LEFT=20 ;; esac
+case "$RL_CRIT_LEFT" in ''|*[!0-9]*) RL_CRIT_LEFT=5 ;; esac
+
+# ---- ANSI palette (256-color) ----------------------------------------------
+# Colors are stored as real ESC bytes (not \033 literals) so the final
+# printf '%s' is byte-exact and can never reinterpret segment content
+GRAY=$(printf '\033[38;5;245m')        # calm baseline: default access mode
+ORANGE=$(printf '\033[38;5;208m')      # traffic light: warn
+RED=$(printf '\033[38;5;196m')         # traffic light: critical / negative line balance
+RED_B=$(printf '\033[1;38;5;196m')     # alert: no-git outside a git repository
+BOLD=$(printf '\033[1m')               # bold neutral: unrecognized model tier
+GREEN=$(printf '\033[38;5;40m')        # information: addition (new files, positive line balance)
+YELLOW=$(printf '\033[38;5;220m')      # information: modified tracked files / repo without commits
+BRANCH_HI=$(printf '\033[1;38;5;51m')  # information: off-main branch (bold bright cyan)
+AGENTS=$(printf '\033[1;38;5;255m')    # attention: live subagents (bold bright white)
+
+TIER_MAX=$(printf '\033[1;38;5;135m')  # identity: top tier (Max / Ultimate) (bold purple)
+TIER_PRO=$(printf '\033[1;38;5;211m')  # identity: middle tier (Pro / Plus / Performance) (bold pink)
+TIER_FAST=$(printf '\033[1;38;5;75m')  # identity: fast tier (Flash / Lite / Efficient) (bold sky blue)
+
+MODE_PLAN=$(printf '\033[38;5;75m')    # access mode: plan and unknown (sky blue)
+MODE_EDIT=$(printf '\033[1;38;5;214m') # access mode: accept-edits (bold amber-gold)
+MODE_AUTO=$(printf '\033[1;38;5;118m') # access mode: auto (bold lime-green)
+MODE_YOLO=$(printf '\033[1;38;5;203m') # access mode: yolo / dont-ask (bold coral-red)
+
+RESET=$(printf '\033[0m')
+if [ -n "${NO_COLOR:-}" ]; then
+  GRAY=""; ORANGE=""; RED=""; RED_B=""; BOLD=""; GREEN=""; YELLOW=""; BRANCH_HI=""; AGENTS=""
+  TIER_MAX=""; TIER_PRO=""; TIER_FAST=""
+  MODE_PLAN=""; MODE_EDIT=""; MODE_AUTO=""; MODE_YOLO=""
+  RESET=""
+fi
+
+# ---- Fields from the status JSON -------------------------------------------
+# context_window.total_input_tokens is the current prompt size, but its name
+# suggests a cumulative sum, so it is used only when it agrees with the CLI's
+# own used_percentage; otherwise tokens come from used_percentage * window.
+# Credits left are floored, never rounded up: the line must not overstate the pool.
 parsed=$(printf '%s' "$input" | jq -r '
-  ((.credits.user_quota? // {}) | if type == "object" then . else {} end) as $q |
-  [
-    (.model.display_name // .model.id // ""),
-    (if (.context_window.context_window_size? // null) != null
-       then (if .context_window.context_window_size >= 1000000
-             then "\((.context_window.context_window_size / 1000000 * 10 | round) / 10 | tostring | sub("\\.0$"; ""))M"
-             else "\(.context_window.context_window_size / 1000 | round)k" end)
-     else "" end),
-    (if (.context_window.used_percentage? // null) != null
-       then (.context_window.used_percentage | round | tostring)
-     elif (.context_window.remaining_percentage? // null) != null
-       then ((100 - .context_window.remaining_percentage) | round | tostring)
-     else "" end),
-    (if (($q.total | type) == "number" and ($q.remaining | type) == "number"
-         and $q.total > 0)
-       then (($q.remaining / $q.total * 100)
-             | (if . < 0 then 0 elif . > 100 then 100 else . end) | round | tostring)
-     else "" end),
-    (.workspace.current_dir // ""),
-    (.transcript_path // "")
-  ] | join("\n")
+  def n: select(type == "number") | select(isfinite and (isnan | not));
+  def s: strings | gsub("\n"; " ");
+  def abs: if . < 0 then -. else . end;
+  (.context_window? // {}) as $cw
+  | (($cw.context_window_size? | n) // null) as $win
+  | (($cw.used_percentage? | n) // (($cw.remaining_percentage? | n) | 100 - .) // null) as $used
+  | (($cw.total_input_tokens? | n) // null) as $tin
+  | (if ($win != null and $win > 0 and $used != null) then
+       (if ($tin != null and (((($tin / $win) * 100) - $used) | abs) <= 2) then $tin
+        else ((($used / 100) * $win) | round) end)
+     elif $tin != null then $tin
+     else null end) as $tokens
+  | ((.credits?.user_quota? // {}) | if type == "object" then . else {} end) as $q
+  | [
+      ((.model?.display_name? | s) // (.model?.id? | s) // ""),
+      ((.model?.id? | s) // ""),
+      (if $tokens != null then (($tokens | if . < 0 then 0 else . end) | floor | tostring) else "" end),
+      (if $win != null then ($win | floor | tostring) else "" end),
+      (if (($q.total? | n) // null) != null and (($q.remaining? | n) // null) != null and $q.total > 0
+       then ((($q.remaining / $q.total * 100)
+              | if . < 0 then 0 elif . > 100 then 100 else . end) | floor | tostring)
+       else "" end),
+      ((.workspace?.current_dir? | s) // (.cwd? | s) // ""),
+      ((.transcript_path? | s) // ""),
+      ((.permission_mode? | s) // "")
+    ] | join("\n")
 ' 2>/dev/null)
 
-model=""; window=""; ctx=""; credits=""; dir=""; transcript=""
+model=""; model_id=""; tokens=""; win=""; credits=""; cwd=""; transcript=""; mode=""
 if [ -n "$parsed" ]; then
   {
     IFS= read -r model
-    IFS= read -r window
-    IFS= read -r ctx
+    IFS= read -r model_id
+    IFS= read -r tokens
+    IFS= read -r win
     IFS= read -r credits
-    IFS= read -r dir
+    IFS= read -r cwd
     IFS= read -r transcript
+    IFS= read -r mode
   } <<EOF
 $parsed
 EOF
 fi
-[ -z "$dir" ] && dir=$(pwd)
-# jq output is external as much as wc or the cache files are: a non-numeric
-# remainder hides the segment instead of feeding garbage to the color thresholds
+[ -z "$cwd" ] && cwd=$(pwd | tr '\n' ' ')
+dir=$(basename -- "$cwd" 2>/dev/null); [ -z "$dir" ] && dir="."
+# jq output is external as much as the cache files: a non-numeric value hides
+# the segment instead of feeding garbage to the color thresholds
+case "$tokens"  in ''|*[!0-9]*) tokens="" ;; esac
+case "$win"     in ''|*[!0-9]*) win="" ;; esac
 case "$credits" in ''|*[!0-9]*) credits="" ;; esac
 
-added=0; removed=0; branch=""; nogit=""; nocommits=""
-if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  branch=$(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null)
-  git_added=$(
-    {
-      git -C "$dir" diff HEAD --numstat 2>/dev/null
-      # Untracked files: diff them against /dev/null as pure additions,
-      # batched into as few git invocations as ARG_MAX allows
-      git -C "$dir" ls-files --others --exclude-standard -z 2>/dev/null |
-        xargs -0 git -C "$dir" diff --no-index --numstat -- /dev/null 2>/dev/null
-    } | awk '{ a += $1; r += $2 } END { printf "%d %d", a + 0, r + 0 }'
-  )
-  added=${git_added%% *}
-  removed=${git_added##* }
-  # Commit-less repos: HEAD does not resolve, so diff/branch output above
-  # came back empty; flag it instead of silently dropping the segment
-  if ! git -C "$dir" rev-parse --verify -q HEAD >/dev/null 2>&1; then
-    nocommits=1
+out="$dir"
+
+# ---- git: branch + sparse delta (or bold red no-git outside git) -----------
+if git -C "$cwd" --no-optional-locks rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  # Commit-less repos: HEAD does not resolve, so rev-parse --abbrev-ref HEAD
+  # prints the literal string HEAD, which must not masquerade as a branch name
+  if git -C "$cwd" --no-optional-locks rev-parse --verify -q HEAD >/dev/null 2>&1; then
+    branch=$(git -C "$cwd" --no-optional-locks rev-parse --abbrev-ref HEAD 2>/dev/null)
+  else
+    branch=""
+    out="$out  ${YELLOW}no-commits${RESET}"
   fi
+  if [ -n "$branch" ] && [ "$branch" != "$MAIN_BRANCH" ]; then
+    out="$out  ${BRANCH_HI}${branch}${RESET}"
+  fi
+
+  porc=$(git -C "$cwd" --no-optional-locks status --porcelain 2>/dev/null)
+  if [ -n "$porc" ]; then
+    n=$(printf '%s\n' "$porc" | grep -c '^??')     # new (untracked)
+    c=$(printf '%s\n' "$porc" | grep -vc '^??')    # changed/deleted/staged (tracked)
+  else n=0; c=0; fi
+  diffstat=$(git -C "$cwd" --no-optional-locks diff HEAD --numstat 2>/dev/null)
+  la=$(printf '%s\n' "$diffstat" | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {a+=$1} END{printf "%.0f", a+0}')
+  lr=$(printf '%s\n' "$diffstat" | LC_ALL=C awk '$2 ~ /^[0-9]+$/ {d+=$2} END{printf "%.0f", d+0}')
+
+  delta=""
+  if [ "$c" -gt 0 ] 2>/dev/null; then
+    delta="${YELLOW}${c}${RESET}"
+  fi
+  if [ "$n" -gt 0 ] 2>/dev/null; then
+    delta="${delta}+${GREEN}${n}${RESET}"
+  fi
+  if [ "$la" -gt 0 ] || [ "$lr" -gt 0 ]; then
+    bal=$(( la - lr ))
+    if [ "$bal" -gt 0 ]; then
+      bal_s="${GREEN}+${bal}${RESET}"
+    elif [ "$bal" -lt 0 ]; then
+      bal_s="${RED}${bal}${RESET}"
+    else
+      bal_s="0"
+    fi
+    delta="${delta}/${bal_s}"
+  fi
+  [ -n "$delta" ] && out="$out  ∆:${delta}"
 else
-  nogit=1
+  out="$out  ${RED_B}no-git${RESET}"
 fi
 
-# Shorten $HOME prefix to ~
-case "$dir" in
-  "$HOME") dir="~" ;;
-  "$HOME"/*) dir="~${dir#"$HOME"}" ;;
-esac
+# ---- model (always bold; one color per capability tier, display name then id)
+if [ -n "$model" ]; then
+  mcol=""
+  for src in "$model" "$model_id"; do
+    case "$(printf '%s' "$src" | tr '[:upper:]' '[:lower:]')" in
+      *max*|*ultimate*)               mcol="$TIER_MAX";;
+      *pro*|*plus*|*performance*)     mcol="$TIER_PRO";;
+      *flash*|*lite*|*efficient*)     mcol="$TIER_FAST";;
+    esac
+    [ -n "$mcol" ] && break
+  done
+  [ -z "$mcol" ] && mcol="$BOLD"
+  out="$out  ${mcol}${model}${RESET}"
+fi
 
+# ---- TRAFFIC LIGHT: context tokens in thousands against the window ---------
+if [ -n "$tokens" ]; then
+  tk=$(LC_ALL=C awk -v t="$tokens" 'BEGIN {
+    v = sprintf("%.0f", t / 1000)
+    if (v !~ /^[0-9]+$/ || length(v) > 18) exit 1
+    print v
+  }') || tk=""
+  if [ -n "$tk" ]; then
+    col=""
+    win_s=""
+    if [ -n "$win" ] && [ "$win" -gt 0 ] 2>/dev/null; then
+      win_s=$(LC_ALL=C awk -v w="$win" 'BEGIN {
+        if (w >= 1000000) { s = sprintf("%.1f", w / 1000000); sub(/[.]0$/, "", s); print s "M" }
+        else print sprintf("%.0f", w / 1000) "k"
+      }')
+      case "$(LC_ALL=C awk -v t="$tokens" -v w="$win" -v a="$CTX_WARN_PCT" -v c="$CTX_CRIT_PCT" \
+               'BEGIN{p = t * 100 / w; print (p >= c) ? 2 : (p >= a) ? 1 : 0}')" in
+        2) col="$RED";;
+        1) col="$ORANGE";;
+      esac
+    fi
+    if [ -n "$col" ]; then out="$out  ${col}${tk}k${RESET}"; else out="$out  ${tk}k"; fi
+    [ -n "$win_s" ] && out="$out/${win_s}"
+  fi
+fi
+
+# ---- TRAFFIC LIGHT: plan credits left --------------------------------------
+if [ -n "$credits" ]; then
+  col=""
+  if   [ "$credits" -lt "$RL_CRIT_LEFT" ] 2>/dev/null; then col="$RED"
+  elif [ "$credits" -lt "$RL_WARN_LEFT" ] 2>/dev/null; then col="$ORANGE"
+  fi
+  if [ -n "$col" ]; then out="$out  ${col}cr:${credits}%${RESET}"; else out="$out  cr:${credits}%"; fi
+fi
+
+# ---- live subagents --------------------------------------------------------
 # Active subagents = Agent tool_use entries without a matching tool_result.
 # Stateful per-transcript cache: byte offset already parsed + currently open
 # tool_use ids. Each refresh parses only newly appended complete lines, so the
@@ -87,6 +213,9 @@ esac
 # skips any malformed line. Cache invalidates on file truncation/rotation.
 agents=0
 if [ -n "$transcript" ] && [ -r "$transcript" ]; then
+  # The whole block is stderr-silenced: a failing redirection (unwritable
+  # cache dir) reports through the shell itself, before any 2>/dev/null
+  {
   cache_dir="${TMPDIR:-/tmp}/qoder-statusline-ag"
   mkdir -p "$cache_dir" 2>/dev/null && chmod 700 "$cache_dir" 2>/dev/null
   cache="$cache_dir/$(printf '%s' "$transcript" | cksum | awk '{print $1}').cache"
@@ -160,84 +289,37 @@ if [ -n "$transcript" ] && [ -r "$transcript" ]; then
     case "$reg" in ''|*[!0-9]*) reg=0 ;; esac
     [ "$reg" -gt "$agents" ] 2>/dev/null && agents=$reg
   fi
+  } 2>/dev/null
 fi
-
-# Colors are stored as real ESC bytes (not \033 literals) so the final
-# printf '%s' is byte-exact and can never reinterpret segment content
-C_MODEL=$(printf '\033[36m')   # cyan
-C_DIR=$(printf '\033[34m')     # blue
-C_ADD=$(printf '\033[32m')     # green
-C_REM=$(printf '\033[31m')     # red
-C_BRANCH=$(printf '\033[95m')  # bright magenta: non-main branch alert
-C_NOGIT=$(printf '\033[1;31m') # bold red: not a git repo
-C_WARN=$(printf '\033[33m')    # yellow: commit-less repo
-C_SEP=$(printf '\033[90m')     # gray separator
-C_MARKER=$(printf '\033[38;5;250m') # light-gray left-edge marker (256-color)
-C_AGENTS=$(printf '\033[33m')  # yellow: live subagents
-C_RST=$(printf '\033[0m')
-if [ -n "$ctx" ]; then
-  # ctx = used percentage: green while low, yellow past 50%, red near full
-  if [ "$ctx" -le 50 ] 2>/dev/null; then C_CTX=$(printf '\033[32m')
-  elif [ "$ctx" -le 80 ] 2>/dev/null; then C_CTX=$(printf '\033[33m')
-  else C_CTX=$(printf '\033[31m'); fi
-else
-  C_CTX=""
-fi
-if [ -n "$credits" ]; then
-  # cr = remaining percentage: the same ramp read the other way round,
-  # green while the pool is full, red once under a fifth is left
-  if [ "$credits" -ge 50 ] 2>/dev/null; then C_CR=$(printf '\033[32m')
-  elif [ "$credits" -ge 20 ] 2>/dev/null; then C_CR=$(printf '\033[33m')
-  else C_CR=$(printf '\033[31m'); fi
-else
-  C_CR=""
-fi
-
-sep="${C_SEP} | ${C_RST}"
-
-seg_model=""
-seg_ctx=""
-seg_credits=""
-seg_agents=""
-seg_diff=""
-seg_branch=""
-seg_dir="${C_DIR}${dir}${C_RST}"
-if [ -n "$model" ]; then
-  seg_model="${C_MODEL}${model}${C_RST}"
-  [ -n "$window" ] && seg_model="$seg_model ${window}${C_RST}"
-fi
-[ -n "$ctx" ] && seg_ctx="${C_CTX}ctx ${ctx}%${C_RST}"
-[ -n "$credits" ] && seg_credits="${C_CR}cr ${credits}%${C_RST}"
 # Show live subagent count only while some are actually running
 if [ "$agents" -gt 0 ] 2>/dev/null; then
-  seg_agents="${C_AGENTS}AG ${agents}${C_RST}"
-fi
-# Hide diff stats when the working tree is clean
-if [ "$added" != "0" ] || [ "$removed" != "0" ]; then
-  seg_diff="${C_ADD}+${added}${C_SEP}/${C_RST}${C_REM}-${removed}${C_RST}"
-fi
-if [ -n "$nocommits" ]; then
-  # Takes precedence: on unborn branches rev-parse --abbrev-ref HEAD prints
-  # the literal string HEAD, which must not masquerade as a branch name
-  seg_branch="${C_WARN}no commits${C_RST}"
-elif [ -n "$branch" ]; then
-  if [ "$branch" = "main" ]; then
-    seg_branch="${C_MODEL}${branch}${C_RST}"
-  else
-    seg_branch="${C_BRANCH}${branch}${C_RST}"
-  fi
-elif [ -n "$nogit" ]; then
-  seg_branch="${C_NOGIT}NO GIT!${C_RST}"
+  out="$out  ${AGENTS}AG:${agents}${RESET}"
 fi
 
-# '❯' (chevron) keeps the model name off the terminal's left edge; the first
-# segment follows after a plain space, segments are joined by the gray separator
-out="${C_MARKER}❯${C_RST}"
-glue=" "
-for seg in "$seg_model" "$seg_ctx" "$seg_credits" "$seg_agents" "$seg_diff" "$seg_branch" "$seg_dir"; do
-  [ -z "$seg" ] && continue
-  out="$out$glue$seg"
-  glue="$sep"
-done
+# ---- ACCESS MODE (rightmost segment, color-graded) -------------------------
+# Qoder accepts default, accept_edits, auto, bypass_permissions, dont_ask and
+# the legacy plan value; yolo / acceptEdits / dontAsk are aliases.
+if [ -n "$mode" ]; then
+  mode_lc=$(printf '%s' "$mode" | tr '[:upper:]' '[:lower:]')
+  m_label="$mode"
+  m_col=""
+  case "$mode_lc" in
+    default|ask|manual|normal)
+      m_label="ask"; m_col="$GRAY";;
+    plan)
+      m_label="plan"; m_col="$MODE_PLAN";;
+    accept_edits|acceptedits|accept-edits|edits)
+      m_label="accept-edits"; m_col="$MODE_EDIT";;
+    auto)
+      m_label="auto"; m_col="$MODE_AUTO";;
+    bypass_permissions|bypasspermissions|yolo)
+      m_label="yolo"; m_col="$MODE_YOLO";;
+    dont_ask|dontask|dont-ask)
+      m_label="dont-ask"; m_col="$MODE_YOLO";;
+    *)
+      m_col="$MODE_PLAN";;
+  esac
+  out="$out  ${m_col}${m_label}${RESET}"
+fi
 
 printf '%s' "$out"
