@@ -25,15 +25,17 @@ GRAY=$(printf '\033[38;5;245m')        # calm baseline: default access mode
 ORANGE=$(printf '\033[38;5;208m')      # traffic light: warn
 RED=$(printf '\033[38;5;196m')         # traffic light: critical / negative line balance
 RED_B=$(printf '\033[1;38;5;196m')     # alert: no-git outside a git repository
-BOLD=$(printf '\033[1m')               # bold neutral: unrecognized model tier
+BOLD=$(printf '\033[1m')               # bold neutral: unrecognized model vendor
 GREEN=$(printf '\033[38;5;40m')        # information: addition (new files, positive line balance)
 YELLOW=$(printf '\033[38;5;220m')      # information: modified tracked files / repo without commits
 BRANCH_HI=$(printf '\033[1;38;5;51m')  # information: off-main branch (bold bright cyan)
 AGENTS=$(printf '\033[1;38;5;255m')    # attention: live subagents (bold bright white)
 
-TIER_MAX=$(printf '\033[1;38;5;177m')  # identity: top tier (Max / Ultimate) (bold light violet)
-TIER_PRO=$(printf '\033[1;38;5;218m')  # identity: middle tier (Pro / Plus / Performance) (bold light pink)
-TIER_FAST=$(printf '\033[1;38;5;117m') # identity: fast tier (Flash / Lite / Efficient) (bold light sky blue)
+M_QWEN=$(printf '\033[1;38;5;177m')     # identity: Qwen (bold light violet)
+M_MINIMAX=$(printf '\033[1;38;5;218m')  # identity: MiniMax (bold light pink)
+M_DEEPSEEK=$(printf '\033[1;38;5;86m')  # identity: DeepSeek (bold bright turquoise)
+M_KIMI=$(printf '\033[1;38;5;117m')     # identity: Kimi (bold light sky blue)
+M_GLM=$(printf '\033[1;38;5;222m')      # identity: Zhipu GLM (bold warm light gold)
 
 MODE_PLAN=$(printf '\033[38;5;75m')    # access mode: plan and unknown (sky blue)
 MODE_EDIT=$(printf '\033[1;38;5;214m') # access mode: accept-edits (bold amber-gold)
@@ -43,7 +45,7 @@ MODE_YOLO=$(printf '\033[1;38;5;203m') # access mode: yolo / dont-ask (bold cora
 RESET=$(printf '\033[0m')
 if [ -n "${NO_COLOR:-}" ]; then
   GRAY=""; ORANGE=""; RED=""; RED_B=""; BOLD=""; GREEN=""; YELLOW=""; BRANCH_HI=""; AGENTS=""
-  TIER_MAX=""; TIER_PRO=""; TIER_FAST=""
+  M_QWEN=""; M_MINIMAX=""; M_DEEPSEEK=""; M_KIMI=""; M_GLM=""
   MODE_PLAN=""; MODE_EDIT=""; MODE_AUTO=""; MODE_YOLO=""
   RESET=""
 fi
@@ -68,7 +70,7 @@ parsed=$(printf '%s' "$input" | jq -r '
      else null end) as $tokens
   | ((.credits?.user_quota? // {}) | if type == "object" then . else {} end) as $q
   | [
-      ((.model?.display_name? | s) // (.model?.id? | s) // ""),
+      ((.model?.display_name? | s | select(length > 0)) // (.model?.id? | s | select(length > 0)) // ""),
       ((.model?.id? | s) // ""),
       (if $tokens != null then (($tokens | if . < 0 then 0 else . end) | floor | tostring) else "" end),
       (if $win != null then ($win | floor | tostring) else "" end),
@@ -153,14 +155,16 @@ else
   out="$out  ${RED_B}no-git${RESET}"
 fi
 
-# ---- model (always bold; one color per capability tier, display name then id)
+# ---- model (always bold; one color per vendor family, display name then id) --
 if [ -n "$model" ]; then
   mcol=""
   for src in "$model" "$model_id"; do
     case "$(printf '%s' "$src" | tr '[:upper:]' '[:lower:]')" in
-      *max*|*ultimate*)               mcol="$TIER_MAX";;
-      *pro*|*plus*|*performance*)     mcol="$TIER_PRO";;
-      *flash*|*lite*|*efficient*)     mcol="$TIER_FAST";;
+      *qwen*|*qmodel*|*qfmodel*|*q35model*) mcol="$M_QWEN";;
+      *minimax*|*mmodel*)                   mcol="$M_MINIMAX";;
+      *deepseek*)                           mcol="$M_DEEPSEEK";;
+      *kimi*|*kmodel*)                      mcol="$M_KIMI";;
+      *glm*|*zhipu*|*gmodel*)               mcol="$M_GLM";;
     esac
     [ -n "$mcol" ] && break
   done

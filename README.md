@@ -25,7 +25,7 @@ runtime config.
 my-app  feat/statusline  ∆:2+1/+35  Qwen 3.8 Max  46k/400k  cr:76%  AG:2  accept-edits
 ```
 
-Single POSIX `sh` script ([`qoder/statusline-command.sh`](qoder/statusline-command.sh)) in the `agy`/`claude` visual language: directory basename, off-main git branch (omitted on `main`; `no-commits` / bold red `no-git` states), sparse file/line-balance delta `∆:...` (hidden when clean), bold tier-colored model, context tokens against the effective window, plan credit pool % left, live subagent counter (incremental transcript cache + subagent registry), and rightmost color-graded access mode. Full visual/color spec and decisions: [`rfc/qoder.md`](rfc/qoder.md).
+Single POSIX `sh` script ([`qoder/statusline-command.sh`](qoder/statusline-command.sh)) in the `agy`/`claude` visual language: directory basename, off-main git branch (omitted on `main`; `no-commits` / bold red `no-git` states), sparse file/line-balance delta `∆:...` (hidden when clean), bold vendor-colored model, context tokens against the effective window, plan credit pool % left, live subagent counter (incremental transcript cache + subagent registry), and rightmost color-graded access mode. Full visual/color spec and decisions: [`rfc/qoder.md`](rfc/qoder.md).
 
 ### 2. Claude Code (`claude`)
 
