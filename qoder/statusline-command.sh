@@ -31,9 +31,9 @@ YELLOW=$(printf '\033[38;5;220m')      # information: modified tracked files / r
 BRANCH_HI=$(printf '\033[1;38;5;51m')  # information: off-main branch (bold bright cyan)
 AGENTS=$(printf '\033[1;38;5;255m')    # attention: live subagents (bold bright white)
 
-TIER_MAX=$(printf '\033[1;38;5;135m')  # identity: top tier (Max / Ultimate) (bold purple)
-TIER_PRO=$(printf '\033[1;38;5;211m')  # identity: middle tier (Pro / Plus / Performance) (bold pink)
-TIER_FAST=$(printf '\033[1;38;5;75m')  # identity: fast tier (Flash / Lite / Efficient) (bold sky blue)
+TIER_MAX=$(printf '\033[1;38;5;177m')  # identity: top tier (Max / Ultimate) (bold light violet)
+TIER_PRO=$(printf '\033[1;38;5;218m')  # identity: middle tier (Pro / Plus / Performance) (bold light pink)
+TIER_FAST=$(printf '\033[1;38;5;117m') # identity: fast tier (Flash / Lite / Efficient) (bold light sky blue)
 
 MODE_PLAN=$(printf '\033[38;5;75m')    # access mode: plan and unknown (sky blue)
 MODE_EDIT=$(printf '\033[1;38;5;214m') # access mode: accept-edits (bold amber-gold)

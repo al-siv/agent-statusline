@@ -23,10 +23,10 @@ GREEN=$'\033[38;5;40m'         # information: addition (new files, positive line
 YELLOW=$'\033[38;5;220m'       # information: modified tracked files
 CYAN=$'\033[38;5;45m'          # information: off main branch
 MAGENTA_B=$'\033[1;38;5;201m'  # attention: run config off default
-OPUS=$'\033[1;38;5;135m'       # identity: Opus   (bold purple)
-SONNET=$'\033[1;38;5;211m'     # identity: Sonnet (bold pink)
-FABLE=$'\033[1;38;5;43m'       # identity: Fable  (bold turquoise)
-HAIKU=$'\033[1;38;5;75m'       # identity: Haiku  (bold sky blue)
+OPUS=$'\033[1;38;5;177m'       # identity: Opus   (bold light violet)
+SONNET=$'\033[1;38;5;218m'     # identity: Sonnet (bold light pink)
+FABLE=$'\033[1;38;5;86m'       # identity: Fable  (bold bright turquoise)
+HAIKU=$'\033[1;38;5;117m'      # identity: Haiku  (bold light sky blue)
 RESET=$'\033[0m'
 if [ -n "${NO_COLOR:-}" ]; then
   ORANGE=""; RED=""; RED_B=""; BOLD=""; GREEN=""; YELLOW=""; CYAN=""; MAGENTA_B=""
