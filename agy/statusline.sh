@@ -33,11 +33,11 @@ EFF_MED=$'\033[1;38;5;214m'    # effort: Medium (bold amber-gold)
 EFF_HIGH=$'\033[1;38;5;118m'   # effort: High (bold lime-green)
 EFF_XHIGH=$'\033[1;38;5;201m'  # effort: XHigh / Max (bold electric magenta)
 
-OPUS=$'\033[1;38;5;177m'       # identity: Opus / Carbon     (bold light violet)
-SONNET=$'\033[1;38;5;218m'     # identity: Sonnet / Hydrogen (bold light pink)
-FABLE=$'\033[1;38;5;86m'       # identity: Fable / Argon     (bold bright turquoise)
-HAIKU=$'\033[1;38;5;117m'      # identity: Haiku / Flash     (bold light sky blue)
-NEON=$'\033[1;38;5;222m'       # identity: Neon              (bold warm light gold)
+OPUS=$'\033[1;38;5;177m'       # identity: Opus / Carbon     (bold bright violet)
+SONNET=$'\033[1;38;5;205m'     # identity: Sonnet / Hydrogen (bold hot pink)
+FABLE=$'\033[1;38;5;49m'       # identity: Fable / Argon     (bold bright spring turquoise)
+HAIKU=$'\033[1;38;5;39m'       # identity: Haiku / Flash     (bold bright azure blue)
+NEON=$'\033[1;38;5;227m'       # identity: Neon              (bold bright neon yellow)
 
 MODE_PLAN=$'\033[38;5;75m'     # access mode: plan (sky blue)
 MODE_EDIT=$'\033[1;38;5;214m'  # access mode: accept-edits (bold amber-gold)
@@ -252,18 +252,27 @@ else
 fi
 
 # ---- model (always bold; one color per family, display name then id) -------
+# Specific families take priority over bare Orchestrator across both fields.
 if [ -n "$model" ]; then
   mcol=""
   for src in "$raw_model" "$model_id"; do
     case "$(tr '[:upper:]' '[:lower:]' <<<"$src")" in
+      *opus*|*carbon*)     mcol="$OPUS";;
       *sonnet*|*hydrogen*) mcol="$SONNET";;
       *fable*|*argon*)     mcol="$FABLE";;
       *haiku*|*flash*)     mcol="$HAIKU";;
       *neon*)              mcol="$NEON";;
-      *opus*|*carbon*|*orchestrator*|*orchistrator*) mcol="$OPUS";;
     esac
     [ -n "$mcol" ] && break
   done
+  if [ -z "$mcol" ]; then
+    for src in "$raw_model" "$model_id"; do
+      case "$(tr '[:upper:]' '[:lower:]' <<<"$src")" in
+        *orchestrator*|*orchistrator*) mcol="$OPUS";;
+      esac
+      [ -n "$mcol" ] && break
+    done
+  fi
   [ -z "$mcol" ] && mcol="$BOLD"
   if [ -n "$mcol" ]; then out="$out  ${mcol}${model}${RESET}"
   else out="$out  $model"; fi

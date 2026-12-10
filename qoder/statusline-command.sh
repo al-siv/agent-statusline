@@ -31,11 +31,11 @@ YELLOW=$(printf '\033[38;5;220m')      # information: modified tracked files / r
 BRANCH_HI=$(printf '\033[1;38;5;51m')  # information: off-main branch (bold bright cyan)
 AGENTS=$(printf '\033[1;38;5;255m')    # attention: live subagents (bold bright white)
 
-M_QWEN=$(printf '\033[1;38;5;177m')     # identity: Qwen (bold light violet)
-M_MINIMAX=$(printf '\033[1;38;5;218m')  # identity: MiniMax (bold light pink)
-M_DEEPSEEK=$(printf '\033[1;38;5;86m')  # identity: DeepSeek (bold bright turquoise)
-M_KIMI=$(printf '\033[1;38;5;117m')     # identity: Kimi (bold light sky blue)
-M_GLM=$(printf '\033[1;38;5;222m')      # identity: Zhipu GLM (bold warm light gold)
+M_QWEN=$(printf '\033[1;38;5;177m')     # identity: Qwen (bold bright violet)
+M_MINIMAX=$(printf '\033[1;38;5;205m')  # identity: MiniMax (bold hot pink)
+M_DEEPSEEK=$(printf '\033[1;38;5;49m')  # identity: DeepSeek (bold bright spring turquoise)
+M_KIMI=$(printf '\033[1;38;5;39m')      # identity: Kimi (bold bright azure blue)
+M_GLM=$(printf '\033[1;38;5;227m')      # identity: Zhipu GLM (bold bright neon yellow)
 
 MODE_PLAN=$(printf '\033[38;5;75m')    # access mode: plan and unknown (sky blue)
 MODE_EDIT=$(printf '\033[1;38;5;214m') # access mode: accept-edits (bold amber-gold)
@@ -156,15 +156,23 @@ else
 fi
 
 # ---- model (always bold; one color per vendor family, display name then id) --
+# Full vendor names match anywhere; short internal aliases (qmodel/mmodel/...)
+# require a leading token boundary so words like CustomModel do not false-match.
 if [ -n "$model" ]; then
   mcol=""
   for src in "$model" "$model_id"; do
-    case "$(printf '%s' "$src" | tr '[:upper:]' '[:lower:]')" in
-      *qwen*|*qmodel*|*qfmodel*|*q35model*) mcol="$M_QWEN";;
-      *minimax*|*mmodel*)                   mcol="$M_MINIMAX";;
-      *deepseek*)                           mcol="$M_DEEPSEEK";;
-      *kimi*|*kmodel*)                      mcol="$M_KIMI";;
-      *glm*|*zhipu*|*gmodel*)               mcol="$M_GLM";;
+    s="/$(printf '%s' "$src" | tr '[:upper:]' '[:lower:]')"
+    case "$s" in
+      *qwen*|*[[:space:]/_:-]qmodel*|*[[:space:]/_:-]qfmodel*|*[[:space:]/_:-]q35model*)
+        mcol="$M_QWEN";;
+      *minimax*|*[[:space:]/_:-]mmodel*)
+        mcol="$M_MINIMAX";;
+      *deepseek*)
+        mcol="$M_DEEPSEEK";;
+      *kimi*|*[[:space:]/_:-]kmodel*)
+        mcol="$M_KIMI";;
+      *glm*|*zhipu*|*[[:space:]/_:-]gmodel*)
+        mcol="$M_GLM";;
     esac
     [ -n "$mcol" ] && break
   done

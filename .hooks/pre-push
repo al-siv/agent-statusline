@@ -419,6 +419,39 @@ run_smoke_payload() { # $1=component $2=runner $3=abs_script
       elif [[ "$out" == *$'\033['* ]]; then
         report "$name emitted ANSI escape codes under NO_COLOR=1."
       fi
+      payload="{\"model\":{\"display_name\":\"MiniMax-M2.5\",\"id\":\"mmodel\"},\"workspace\":{\"current_dir\":\"$HOOK_TMPDIR\"}}"
+      if ! run_isolated "$runner" "$script" "$payload" 0 "$smoke_locale"; then
+        report "$name MiniMax smoke payload failed."
+        return
+      fi
+      out="$(cat "$HOOK_TMPDIR/out")"
+      if [ -s "$HOOK_TMPDIR/err" ]; then
+        report "$name MiniMax smoke payload wrote to stderr."
+      elif [[ "$out" != *$'\033[1;38;5;205mMiniMax-M2.5\033[0m'* ]]; then
+        report "$name MiniMax smoke payload output missing expected vendor color."
+      fi
+      payload="{\"model\":{\"display_name\":\"M2.5\",\"id\":\"provider/mmodel\"},\"workspace\":{\"current_dir\":\"$HOOK_TMPDIR\"}}"
+      if ! run_isolated "$runner" "$script" "$payload" 0 "$smoke_locale"; then
+        report "$name short-alias smoke payload failed."
+        return
+      fi
+      out="$(cat "$HOOK_TMPDIR/out")"
+      if [ -s "$HOOK_TMPDIR/err" ]; then
+        report "$name short-alias smoke payload wrote to stderr."
+      elif [[ "$out" != *$'\033[1;38;5;205mM2.5\033[0m'* ]]; then
+        report "$name short-alias smoke payload output missing expected vendor color."
+      fi
+      payload="{\"model\":{\"display_name\":\"CustomModel\",\"id\":\"custommodel\"},\"workspace\":{\"current_dir\":\"$HOOK_TMPDIR\"}}"
+      if ! run_isolated "$runner" "$script" "$payload" 0 "$smoke_locale"; then
+        report "$name unknown-vendor smoke payload failed."
+        return
+      fi
+      out="$(cat "$HOOK_TMPDIR/out")"
+      if [ -s "$HOOK_TMPDIR/err" ]; then
+        report "$name unknown-vendor smoke payload wrote to stderr."
+      elif [[ "$out" != *$'\033[1mCustomModel\033[0m'* ]]; then
+        report "$name unknown-vendor smoke payload misclassified neutral model."
+      fi
       ;;
     claude)
       now_ts="$(date +%s)"
@@ -454,7 +487,7 @@ run_smoke_payload() { # $1=component $2=runner $3=abs_script
       out="$(cat "$HOOK_TMPDIR/out")"
       if [ -s "$HOOK_TMPDIR/err" ]; then
         report "$name smoke payload wrote to stderr."
-      elif [[ "$out" != *">>>"* ]] || [[ "$out" != *$'\033[1;38;5;196mno-git\033[0m'* ]] || [[ "$out" != *$'\033[1;38;5;222m4 Neon\033[0m'* ]] || [[ "$out" != *"7d:"*$'\033[1m97\033[0m'"+"*$'\033[38;5;110m87\033[0m'"%/6.9d 5h:82%"* ]] || [[ "$out" != *"accept-edits"* ]]; then
+      elif [[ "$out" != *">>>"* ]] || [[ "$out" != *$'\033[1;38;5;196mno-git\033[0m'* ]] || [[ "$out" != *$'\033[1;38;5;227m4 Neon\033[0m'* ]] || [[ "$out" != *"7d:"*$'\033[1m97\033[0m'"+"*$'\033[38;5;110m87\033[0m'"%/6.9d 5h:82%"* ]] || [[ "$out" != *"accept-edits"* ]]; then
         report "$name smoke payload output missing expected segments."
       fi
       if ! run_isolated "$runner" "$script" "$payload" 1 "$smoke_locale"; then
@@ -466,6 +499,17 @@ run_smoke_payload() { # $1=component $2=runner $3=abs_script
         report "$name NO_COLOR smoke payload wrote to stderr."
       elif [[ "$out" == *$'\033['* ]]; then
         report "$name emitted ANSI escape codes under NO_COLOR=1."
+      fi
+      payload="{\"cwd\":\"$HOOK_TMPDIR\",\"model\":{\"display_name\":\"Gemini Pro Orchestrator\",\"id\":\"gemini-pro-orchestrator-argon\"}}"
+      if ! run_isolated "$runner" "$script" "$payload" 0 "$smoke_locale"; then
+        report "$name Orchestrator precedence smoke payload failed."
+        return
+      fi
+      out="$(cat "$HOOK_TMPDIR/out")"
+      if [ -s "$HOOK_TMPDIR/err" ]; then
+        report "$name Orchestrator precedence smoke payload wrote to stderr."
+      elif [[ "$out" != *$'\033[1;38;5;49mOrch.\033[0m'* ]]; then
+        report "$name Orchestrator precedence smoke payload missing expected family color."
       fi
       ;;
   esac
