@@ -37,7 +37,7 @@ Semantic four-layer 256-color Bash script ([`claude/statusline.sh`](claude/statu
 
 ```toml
 [tui]
-status_line = ["run-state", "model-with-reasoning", "current-dir", "git-branch", "context-used", "weekly-limit", "fast-mode"]
+status_line = ["run-state", "reasoning", "current-dir", "context-used", "weekly-limit", "git-branch", "model", "fast-mode", "permissions", "codex-version"]
 status_line_use_colors = true
 ```
 
