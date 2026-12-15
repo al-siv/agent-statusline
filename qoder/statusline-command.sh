@@ -6,15 +6,11 @@
 input=$(cat)
 
 # ---- Configuration (override via environment) ------------------------------
-CTX_WARN_PCT="${STATUSLINE_CTX_WARN_PCT:-60}"             # % of context window -> orange
-CTX_CRIT_PCT="${STATUSLINE_CTX_CRIT_PCT:-80}"             # % of context window -> red
 RL_WARN_LEFT="${STATUSLINE_RL_WARN_LEFT:-20}"             # credits % left -> orange
 RL_CRIT_LEFT="${STATUSLINE_RL_CRIT_LEFT:-5}"              # credits % left -> red
 MAIN_BRANCH="${STATUSLINE_MAIN_BRANCH:-main}"             # home branch (omitted from display)
 # A non-numeric override must not reach `[ -lt ]` or awk: it would write
 # "Illegal number" to stderr and drop the color silently
-case "$CTX_WARN_PCT" in ''|*[!0-9]*) CTX_WARN_PCT=60 ;; esac
-case "$CTX_CRIT_PCT" in ''|*[!0-9]*) CTX_CRIT_PCT=80 ;; esac
 case "$RL_WARN_LEFT" in ''|*[!0-9]*) RL_WARN_LEFT=20 ;; esac
 case "$RL_CRIT_LEFT" in ''|*[!0-9]*) RL_CRIT_LEFT=5 ;; esac
 
@@ -22,20 +18,22 @@ case "$RL_CRIT_LEFT" in ''|*[!0-9]*) RL_CRIT_LEFT=5 ;; esac
 # Colors are stored as real ESC bytes (not \033 literals) so the final
 # printf '%s' is byte-exact and can never reinterpret segment content
 GRAY=$(printf '\033[38;5;245m')        # calm baseline: default access mode
-ORANGE=$(printf '\033[38;5;208m')      # traffic light: warn
-RED=$(printf '\033[38;5;196m')         # traffic light: critical / negative line balance
-RED_B=$(printf '\033[1;38;5;196m')     # alert: no-git outside a git repository
-BOLD=$(printf '\033[1m')               # bold neutral: unrecognized model vendor
-GREEN=$(printf '\033[38;5;40m')        # information: addition (new files, positive line balance)
-YELLOW=$(printf '\033[38;5;220m')      # information: modified tracked files / repo without commits
+ORANGE=$(printf '\033[38;5;208m')      # traffic light: credits warn
+RED=$(printf '\033[38;5;196m')         # traffic light: credits critical
+RED_B=$(printf '\033[1;38;5;196m')     # alert: no-git outside a git repository / negative line balance
+BOLD=$(printf '\033[1m')               # bold neutral: unrecognized model vendor / zero line balance
+GREEN_B=$(printf '\033[1;38;5;46m')    # information: new files, positive line balance (bold bright green)
+YELLOW=$(printf '\033[38;5;220m')      # information: repo without commits
+YELLOW_B=$(printf '\033[1;38;5;226m')  # information: modified tracked files (bold bright yellow)
 BRANCH_HI=$(printf '\033[1;38;5;51m')  # information: off-main branch (bold bright cyan)
+CTX=$(printf '\033[1;38;5;201m')       # context used: bold bright magenta
 AGENTS=$(printf '\033[1;38;5;255m')    # attention: live subagents (bold bright white)
 
-M_QWEN=$(printf '\033[1;38;5;177m')     # identity: Qwen (bold bright violet)
-M_MINIMAX=$(printf '\033[1;38;5;205m')  # identity: MiniMax (bold hot pink)
-M_DEEPSEEK=$(printf '\033[1;38;5;49m')  # identity: DeepSeek (bold bright spring turquoise)
-M_KIMI=$(printf '\033[1;38;5;39m')      # identity: Kimi (bold bright azure blue)
-M_GLM=$(printf '\033[1;38;5;227m')      # identity: Zhipu GLM (bold bright neon yellow)
+M_QWEN=$(printf '\033[1;38;5;183m')     # identity: Qwen (bold light violet)
+M_MINIMAX=$(printf '\033[1;38;5;211m')  # identity: MiniMax (bold light pink)
+M_DEEPSEEK=$(printf '\033[1;38;5;86m')  # identity: DeepSeek (bold bright turquoise)
+M_KIMI=$(printf '\033[1;38;5;45m')      # identity: Kimi (bold bright azure)
+M_GLM=$(printf '\033[1;38;5;229m')      # identity: Zhipu GLM (bold light yellow)
 
 MODE_PLAN=$(printf '\033[38;5;75m')    # access mode: plan and unknown (sky blue)
 MODE_EDIT=$(printf '\033[1;38;5;214m') # access mode: accept-edits (bold amber-gold)
@@ -44,38 +42,39 @@ MODE_YOLO=$(printf '\033[1;38;5;203m') # access mode: yolo / dont-ask (bold cora
 
 RESET=$(printf '\033[0m')
 if [ -n "${NO_COLOR:-}" ]; then
-  GRAY=""; ORANGE=""; RED=""; RED_B=""; BOLD=""; GREEN=""; YELLOW=""; BRANCH_HI=""; AGENTS=""
+  GRAY=""; ORANGE=""; RED=""; RED_B=""; BOLD=""; GREEN_B=""; YELLOW=""; YELLOW_B=""; BRANCH_HI=""; CTX=""; AGENTS=""
   M_QWEN=""; M_MINIMAX=""; M_DEEPSEEK=""; M_KIMI=""; M_GLM=""
   MODE_PLAN=""; MODE_EDIT=""; MODE_AUTO=""; MODE_YOLO=""
   RESET=""
 fi
 
 # ---- Fields from the status JSON -------------------------------------------
-# context_window.total_input_tokens is the current prompt size, but its name
-# suggests a cumulative sum, so it is used only when it agrees with the CLI's
-# own used_percentage; otherwise tokens come from used_percentage * window.
 # Credits left are floored, never rounded up: the line must not overstate the pool.
+# Every credit pool in the snapshot is summed: plan, add-on, org and dedicated
+# packages, so bonus and purchased packages count towards the remaining share.
 parsed=$(printf '%s' "$input" | jq -r '
   def n: select(type == "number") | select(isfinite and (isnan | not));
   def s: strings | gsub("\n"; " ");
-  def abs: if . < 0 then -. else . end;
+  def obj: if type == "object" then . else {} end;
   (.context_window? // {}) as $cw
-  | (($cw.context_window_size? | n) // null) as $win
   | (($cw.used_percentage? | n) // (($cw.remaining_percentage? | n) | 100 - .) // null) as $used
-  | (($cw.total_input_tokens? | n) // null) as $tin
-  | (if ($win != null and $win > 0 and $used != null) then
-       (if ($tin != null and (((($tin / $win) * 100) - $used) | abs) <= 2) then $tin
-        else ((($used / 100) * $win) | round) end)
-     elif $tin != null then $tin
-     else null end) as $tokens
-  | ((.credits?.user_quota? // {}) | if type == "object" then . else {} end) as $q
+  | (.credits? | obj) as $cr
+  | ([ $cr.user_quota?, $cr.add_on_quota?, $cr.org_resource_package? ]
+     + [ ($cr.dedicated_resource_packages? | if type == "array" then .[] else empty end) ]
+     | map(obj)
+     | map(select((.unit? // "credits") == "credits"))
+     | map(select(((.total? // .cap?) | n) != null and (.remaining? | n) != null))
+     | map([ ((.total? // .cap?) | n), (.remaining? | n) ])) as $pools
+  | ($pools | map(.[0]) | add // 0) as $ctotal
+  | ($pools | map(.[1]) | add // 0) as $cleft
   | [
       ((.model?.display_name? | s | select(length > 0)) // (.model?.id? | s | select(length > 0)) // ""),
       ((.model?.id? | s) // ""),
-      (if $tokens != null then (($tokens | if . < 0 then 0 else . end) | floor | tostring) else "" end),
-      (if $win != null then ($win | floor | tostring) else "" end),
-      (if (($q.total? | n) // null) != null and (($q.remaining? | n) // null) != null and $q.total > 0
-       then ((($q.remaining / $q.total * 100)
+      (if $used != null
+       then (($used | if . < 0 then 0 elif . > 100 then 100 else . end) | floor | tostring)
+       else "" end),
+      (if $ctotal > 0
+       then ((($cleft / $ctotal * 100)
               | if . < 0 then 0 elif . > 100 then 100 else . end) | floor | tostring)
        else "" end),
       ((.workspace?.current_dir? | s) // (.cwd? | s) // ""),
@@ -84,13 +83,12 @@ parsed=$(printf '%s' "$input" | jq -r '
     ] | join("\n")
 ' 2>/dev/null)
 
-model=""; model_id=""; tokens=""; win=""; credits=""; cwd=""; transcript=""; mode=""
+model=""; model_id=""; ctx=""; credits=""; cwd=""; transcript=""; mode=""
 if [ -n "$parsed" ]; then
   {
     IFS= read -r model
     IFS= read -r model_id
-    IFS= read -r tokens
-    IFS= read -r win
+    IFS= read -r ctx
     IFS= read -r credits
     IFS= read -r cwd
     IFS= read -r transcript
@@ -103,8 +101,7 @@ fi
 dir=$(basename -- "$cwd" 2>/dev/null); [ -z "$dir" ] && dir="."
 # jq output is external as much as the cache files: a non-numeric value hides
 # the segment instead of feeding garbage to the color thresholds
-case "$tokens"  in ''|*[!0-9]*) tokens="" ;; esac
-case "$win"     in ''|*[!0-9]*) win="" ;; esac
+case "$ctx"     in ''|*[!0-9]*) ctx="" ;; esac
 case "$credits" in ''|*[!0-9]*) credits="" ;; esac
 
 out="$dir"
@@ -134,19 +131,19 @@ if git -C "$cwd" --no-optional-locks rev-parse --is-inside-work-tree >/dev/null 
 
   delta=""
   if [ "$c" -gt 0 ] 2>/dev/null; then
-    delta="${YELLOW}${c}${RESET}"
+    delta="${YELLOW_B}${c}${RESET}"
   fi
   if [ "$n" -gt 0 ] 2>/dev/null; then
-    delta="${delta}+${GREEN}${n}${RESET}"
+    delta="${delta}+${GREEN_B}${n}${RESET}"
   fi
   if [ "$la" -gt 0 ] || [ "$lr" -gt 0 ]; then
     bal=$(( la - lr ))
     if [ "$bal" -gt 0 ]; then
-      bal_s="${GREEN}+${bal}${RESET}"
+      bal_s="${GREEN_B}+${bal}${RESET}"
     elif [ "$bal" -lt 0 ]; then
-      bal_s="${RED}${bal}${RESET}"
+      bal_s="${RED_B}${bal}${RESET}"
     else
-      bal_s="0"
+      bal_s="${BOLD}0${RESET}"
     fi
     delta="${delta}/${bal_s}"
   fi
@@ -180,33 +177,12 @@ if [ -n "$model" ]; then
   out="$out  ${mcol}${model}${RESET}"
 fi
 
-# ---- TRAFFIC LIGHT: context tokens in thousands against the window ---------
-if [ -n "$tokens" ]; then
-  tk=$(LC_ALL=C awk -v t="$tokens" 'BEGIN {
-    v = sprintf("%.0f", t / 1000)
-    if (v !~ /^[0-9]+$/ || length(v) > 18) exit 1
-    print v
-  }') || tk=""
-  if [ -n "$tk" ]; then
-    col=""
-    win_s=""
-    if [ -n "$win" ] && [ "$win" -gt 0 ] 2>/dev/null; then
-      win_s=$(LC_ALL=C awk -v w="$win" 'BEGIN {
-        if (w >= 1000000) { s = sprintf("%.1f", w / 1000000); sub(/[.]0$/, "", s); print s "M" }
-        else print sprintf("%.0f", w / 1000) "k"
-      }')
-      case "$(LC_ALL=C awk -v t="$tokens" -v w="$win" -v a="$CTX_WARN_PCT" -v c="$CTX_CRIT_PCT" \
-               'BEGIN{p = t * 100 / w; print (p >= c) ? 2 : (p >= a) ? 1 : 0}')" in
-        2) col="$RED";;
-        1) col="$ORANGE";;
-      esac
-    fi
-    if [ -n "$col" ]; then out="$out  ${col}${tk}k${RESET}"; else out="$out  ${tk}k"; fi
-    [ -n "$win_s" ] && out="$out/${win_s}"
-  fi
+# ---- context used (% of the model window): bold and bright, no thresholds ---
+if [ -n "$ctx" ]; then
+  out="$out  ${CTX}ctx:${ctx}%${RESET}"
 fi
 
-# ---- TRAFFIC LIGHT: plan credits left --------------------------------------
+# ---- TRAFFIC LIGHT: credits left -------------------------------------------
 if [ -n "$credits" ]; then
   col=""
   if   [ "$credits" -lt "$RL_CRIT_LEFT" ] 2>/dev/null; then col="$RED"

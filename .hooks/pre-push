@@ -406,7 +406,7 @@ run_smoke_payload() { # $1=component $2=runner $3=abs_script
       out="$(cat "$HOOK_TMPDIR/out")"
       if [ -s "$HOOK_TMPDIR/err" ]; then
         report "$name smoke payload wrote to stderr."
-      elif [[ "$out" != *$'\033[1;38;5;196mno-git\033[0m'* ]] || [[ "$out" != *$'\033[1;38;5;177mQwen3.8-Max\033[0m'* ]] || [[ "$out" != *"46k/400k"* ]] || [[ "$out" != *"cr:76%"* ]]; then
+      elif [[ "$out" != *$'\033[1;38;5;196mno-git\033[0m'* ]] || [[ "$out" != *$'\033[1;38;5;183mQwen3.8-Max\033[0m'* ]] || [[ "$out" != *$'\033[1;38;5;201mctx:11%\033[0m'* ]] || [[ "$out" != *"cr:76%"* ]]; then
         report "$name smoke payload output missing expected segments."
       fi
       if ! run_isolated "$runner" "$script" "$payload" 1 "$smoke_locale"; then
@@ -427,7 +427,7 @@ run_smoke_payload() { # $1=component $2=runner $3=abs_script
       out="$(cat "$HOOK_TMPDIR/out")"
       if [ -s "$HOOK_TMPDIR/err" ]; then
         report "$name MiniMax smoke payload wrote to stderr."
-      elif [[ "$out" != *$'\033[1;38;5;205mMiniMax-M2.5\033[0m'* ]]; then
+      elif [[ "$out" != *$'\033[1;38;5;211mMiniMax-M2.5\033[0m'* ]]; then
         report "$name MiniMax smoke payload output missing expected vendor color."
       fi
       payload="{\"model\":{\"display_name\":\"M2.5\",\"id\":\"provider/mmodel\"},\"workspace\":{\"current_dir\":\"$HOOK_TMPDIR\"}}"
@@ -438,7 +438,7 @@ run_smoke_payload() { # $1=component $2=runner $3=abs_script
       out="$(cat "$HOOK_TMPDIR/out")"
       if [ -s "$HOOK_TMPDIR/err" ]; then
         report "$name short-alias smoke payload wrote to stderr."
-      elif [[ "$out" != *$'\033[1;38;5;205mM2.5\033[0m'* ]]; then
+      elif [[ "$out" != *$'\033[1;38;5;211mM2.5\033[0m'* ]]; then
         report "$name short-alias smoke payload output missing expected vendor color."
       fi
       payload="{\"model\":{\"display_name\":\"CustomModel\",\"id\":\"custommodel\"},\"workspace\":{\"current_dir\":\"$HOOK_TMPDIR\"}}"
