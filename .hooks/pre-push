@@ -380,6 +380,7 @@ run_isolated() { # $1=runner $2=abs_script $3=stdin $4=no_color(0|1) $5=locale
       -u STATUSLINE_RL_WARN_LEFT -u STATUSLINE_RL_CRIT_LEFT -u STATUSLINE_SAFE_EFFORT \
       -u STATUSLINE_MAIN_BRANCH -u CLAUDE_CODE_AUTO_COMPACT_WINDOW \
       CLAUDE_CONFIG_DIR="$HOOK_TMPDIR" TMPDIR="$HOOK_TMPDIR" LC_ALL="$loc" NO_COLOR=1 \
+      STATUSLINE_QODER_SETTINGS="$HOOK_TMPDIR/qoder-settings.json" \
       "$runner" "$script") \
       <<<"$payload" >"$HOOK_TMPDIR/out" 2>"$HOOK_TMPDIR/err" || rc=$?
   else
@@ -388,6 +389,7 @@ run_isolated() { # $1=runner $2=abs_script $3=stdin $4=no_color(0|1) $5=locale
       -u STATUSLINE_RL_WARN_LEFT -u STATUSLINE_RL_CRIT_LEFT -u STATUSLINE_SAFE_EFFORT \
       -u STATUSLINE_MAIN_BRANCH -u CLAUDE_CODE_AUTO_COMPACT_WINDOW \
       CLAUDE_CONFIG_DIR="$HOOK_TMPDIR" TMPDIR="$HOOK_TMPDIR" LC_ALL="$loc" \
+      STATUSLINE_QODER_SETTINGS="$HOOK_TMPDIR/qoder-settings.json" \
       "$runner" "$script") \
       <<<"$payload" >"$HOOK_TMPDIR/out" 2>"$HOOK_TMPDIR/err" || rc=$?
   fi
@@ -452,6 +454,21 @@ run_smoke_payload() { # $1=component $2=runner $3=abs_script
       elif [[ "$out" != *$'\033[1mCustomModel\033[0m'* ]]; then
         report "$name unknown-vendor smoke payload misclassified neutral model."
       fi
+      printf '%s' '{"model":{"preferences":{"qmodel_38max":{"reasoning":{"effort":"xhigh"}}}}}' \
+        > "$HOOK_TMPDIR/qoder-settings.json"
+      payload="{\"model\":{\"display_name\":\"Qwen3.8-Max\",\"id\":\"qmodel_38max\"},\"workspace\":{\"current_dir\":\"$HOOK_TMPDIR\"}}"
+      if ! run_isolated "$runner" "$script" "$payload" 0 "$smoke_locale"; then
+        report "$name effort smoke payload failed."
+        rm -f "$HOOK_TMPDIR/qoder-settings.json"
+        return
+      fi
+      out="$(cat "$HOOK_TMPDIR/out")"
+      if [ -s "$HOOK_TMPDIR/err" ]; then
+        report "$name effort smoke payload wrote to stderr."
+      elif [[ "$out" != *$'\033[1;38;5;183mQwen3.8-Max\033[0m'*$'\033[1;38;5;208m-XH\033[0m'* ]]; then
+        report "$name effort smoke payload missing expected reasoning-effort suffix."
+      fi
+      rm -f "$HOOK_TMPDIR/qoder-settings.json"
       ;;
     claude)
       now_ts="$(date +%s)"

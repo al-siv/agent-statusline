@@ -9,6 +9,7 @@ input=$(cat)
 RL_WARN_LEFT="${STATUSLINE_RL_WARN_LEFT:-20}"             # credits % left -> orange
 RL_CRIT_LEFT="${STATUSLINE_RL_CRIT_LEFT:-5}"              # credits % left -> red
 MAIN_BRANCH="${STATUSLINE_MAIN_BRANCH:-main}"             # home branch (omitted from display)
+QODER_SETTINGS="${STATUSLINE_QODER_SETTINGS:-$HOME/.qoder-cn/settings.json}"  # per-model reasoning effort
 # A non-numeric override must not reach `[ -lt ]` or awk: it would write
 # "Illegal number" to stderr and drop the color silently
 case "$RL_WARN_LEFT" in ''|*[!0-9]*) RL_WARN_LEFT=20 ;; esac
@@ -27,6 +28,9 @@ YELLOW=$(printf '\033[38;5;220m')      # information: repo without commits
 YELLOW_B=$(printf '\033[1;38;5;226m')  # information: modified tracked files (bold bright yellow)
 BRANCH_HI=$(printf '\033[1;38;5;51m')  # information: off-main branch (bold bright cyan)
 CTX=$(printf '\033[1;38;5;201m')       # context used: bold bright magenta
+EFF_BASE=$(printf '\033[1;38;5;220m')  # reasoning effort: low / medium / high (bold gold)
+EFF_XH=$(printf '\033[1;38;5;208m')    # reasoning effort: xhigh (bold bright orange)
+EFF_MAX=$(printf '\033[1;38;5;202m')   # reasoning effort: max (bold orange-red)
 AGENTS=$(printf '\033[1;38;5;255m')    # attention: live subagents (bold bright white)
 
 M_QWEN=$(printf '\033[1;38;5;183m')     # identity: Qwen (bold light violet)
@@ -43,6 +47,7 @@ MODE_YOLO=$(printf '\033[1;38;5;203m') # access mode: yolo / dont-ask (bold cora
 RESET=$(printf '\033[0m')
 if [ -n "${NO_COLOR:-}" ]; then
   GRAY=""; ORANGE=""; RED=""; RED_B=""; BOLD=""; GREEN_B=""; YELLOW=""; YELLOW_B=""; BRANCH_HI=""; CTX=""; AGENTS=""
+  EFF_BASE=""; EFF_XH=""; EFF_MAX=""
   M_QWEN=""; M_MINIMAX=""; M_DEEPSEEK=""; M_KIMI=""; M_GLM=""
   MODE_PLAN=""; MODE_EDIT=""; MODE_AUTO=""; MODE_YOLO=""
   RESET=""
@@ -103,6 +108,31 @@ dir=$(basename -- "$cwd" 2>/dev/null); [ -z "$dir" ] && dir="."
 # the segment instead of feeding garbage to the color thresholds
 case "$ctx"     in ''|*[!0-9]*) ctx="" ;; esac
 case "$credits" in ''|*[!0-9]*) credits="" ;; esac
+
+# ---- reasoning effort: persisted per-model preference ----------------------
+# stdin carries no effort field, so it comes from the CLI settings. Preference
+# keys are catalog ids; the stdin id may lack the provider prefix, hence the
+# suffix match. Thinking switched off or effort "none" renders no suffix.
+effort=""
+if [ -n "$model_id" ] && [ -r "$QODER_SETTINGS" ]; then
+  effort=$(jq -r --arg id "$model_id" '
+    def obj: if type == "object" then . else {} end;
+    (.model? | obj | .preferences? | obj) as $prefs
+    | (($prefs[$id] // ([ $prefs | to_entries[] | select(.key | endswith("/" + $id)) | .value ] | first)) | obj) as $p
+    | ($p.reasoning? | obj) as $r
+    | if ($r.enabled? == false) or (($r.thinking? | obj).type? == "disabled") then ""
+      elif ($r.effort? | type) == "string" then $r.effort
+      else "" end
+  ' "$QODER_SETTINGS" 2>/dev/null)
+fi
+eff_s=""
+case "$effort" in
+  low)    eff_s="L" ;;
+  medium) eff_s="M" ;;
+  high)   eff_s="H" ;;
+  xhigh)  eff_s="XH" ;;
+  max)    eff_s="X" ;;
+esac
 
 out="$dir"
 
@@ -175,6 +205,14 @@ if [ -n "$model" ]; then
   done
   [ -z "$mcol" ] && mcol="$BOLD"
   out="$out  ${mcol}${model}${RESET}"
+  if [ -n "$eff_s" ]; then
+    case "$eff_s" in
+      XH) ecol="$EFF_XH" ;;
+      X)  ecol="$EFF_MAX" ;;
+      *)  ecol="$EFF_BASE" ;;
+    esac
+    out="$out${ecol}-${eff_s}${RESET}"
+  fi
 fi
 
 # ---- context used (% of the model window): bold and bright, no thresholds ---
