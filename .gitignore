@@ -1,2 +1,5 @@
 # macOS Finder metadata — never tracked, never deployed
 .DS_Store
+
+# Qoder local workspace settings — never tracked, never deployed
+.qoder/
